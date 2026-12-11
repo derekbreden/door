@@ -8,7 +8,7 @@ After=network-online.target
 Type=oneshot
 # Exit 0: up to date or waiting for the first machine. Exit 10: a new build is installed.
 # Anything else: failed, and the current build is untouched.
-ExecStart=/opt/door/current/door self-update --config /etc/door/door.toml
+ExecStart=/opt/door/current/door self-update
 SuccessExitStatus=10
 # "+" runs this one command outside the sandbox below: restarting a unit needs full root.
 # systemd sets EXIT_STATUS for ExecStopPost; "$$" passes a literal "$" to the shell.

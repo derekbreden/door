@@ -10,7 +10,7 @@ StartLimitIntervalSec=0
 Type=exec
 User=door
 Group=door
-ExecStart=/opt/door/current/door serve --config /etc/door/door.toml
+ExecStart=/opt/door/current/door serve
 # Read by systemd itself before the service starts, so the file can stay root-only.
 EnvironmentFile=/etc/door/secrets.env
 Restart=always

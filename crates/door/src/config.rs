@@ -194,12 +194,25 @@ fn default_redirect_status() -> u16 {
     301
 }
 
+/// What the machines run. It is compiled into the binary so that a change to the site list
+/// reaches every machine the way a code change does: through a release.
+const BUILT_IN: &str = include_str!("../../../config/door.toml");
+
 impl Config {
-    pub fn load(path: &Path) -> anyhow::Result<Config> {
-        let text =
-            std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-        let config: Config =
-            toml::from_str(&text).with_context(|| format!("parsing {}", path.display()))?;
+    /// Reads the configuration from `path`, or the built-in one when no path is given.
+    pub fn load(path: Option<&Path>) -> anyhow::Result<Config> {
+        let (text, origin) = match path {
+            Some(path) => (
+                std::fs::read_to_string(path)
+                    .with_context(|| format!("reading {}", path.display()))?,
+                path.display().to_string(),
+            ),
+            None => (
+                BUILT_IN.to_string(),
+                "the built-in configuration".to_string(),
+            ),
+        };
+        let config: Config = toml::from_str(&text).with_context(|| format!("parsing {origin}"))?;
         config.check()?;
         Ok(config)
     }
@@ -382,6 +395,13 @@ mod tests {
         assert_eq!(config.sites[1].redirect.as_ref().unwrap().status, 301);
         assert_eq!(config.node_host("ash").as_deref(), Some("ash.example.com"));
         assert!(config.acme.enabled);
+    }
+
+    #[test]
+    fn the_built_in_configuration_is_valid() {
+        let config = Config::load(None).unwrap();
+        assert!(config.analysis.is_some());
+        assert!(!config.sites.is_empty());
     }
 
     #[test]

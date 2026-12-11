@@ -75,13 +75,6 @@ write_files:
       Unattended-Upgrade::Automatic-Reboot-Time "{{REBOOT_TIME}}";
 
   # Deferred to the final stage: the door group does not exist when write_files first runs.
-  - path: /etc/door/door.toml
-    owner: root:door
-    permissions: "0640"
-    defer: true
-    content: |
-      {{DOOR_TOML}}
-
   # Read by systemd (as root) for EnvironmentFile=; the service itself never opens it.
   - path: /etc/door/secrets.env
     owner: root:door

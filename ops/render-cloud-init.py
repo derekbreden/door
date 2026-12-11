@@ -7,7 +7,7 @@ is printed; the summary shows secret names and lengths only.
 
 Example:
   DOOR_SECRET=... DOOR_R2_TOKEN=... ops/render-cloud-init.py \\
-      --hostname ash --reboot-time 03:30 --door-toml ash.toml \\
+      --hostname ash --reboot-time 03:30 \\
       --secret DOOR_SECRET --secret DOOR_R2_TOKEN --out /tmp/ash-user-data.yaml
 """
 
@@ -75,9 +75,6 @@ def main() -> int:
         help="HH:MM (UTC) for unattended-upgrades reboots; give each machine a different hour",
     )
     parser.add_argument(
-        "--door-toml", required=True, type=Path, help="file to install as /etc/door/door.toml"
-    )
-    parser.add_argument(
         "--secret",
         action="append",
         default=[],
@@ -121,7 +118,6 @@ def main() -> int:
         "REBOOT_TIME": args.reboot_time,
         "REPO": args.repo,
         "ASSET": args.asset,
-        "DOOR_TOML": read(args.door_toml),
         "SECRETS_ENV": "# Written at first boot from the operator's environment.\n"
         + "".join(line + "\n" for line in secret_lines),
         "DOOR_SERVICE": read(DEPLOY / "door.service"),

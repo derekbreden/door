@@ -35,26 +35,30 @@ struct Cli {
 enum Command {
     /// Run the server.
     Serve {
-        #[arg(long, default_value = "/etc/door/door.toml")]
-        config: PathBuf,
+        /// A configuration file to use instead of the one built into this binary.
+        #[arg(long)]
+        config: Option<PathBuf>,
     },
     /// Install the latest release if it is newer. Exits 10 after installing one.
     SelfUpdate {
-        #[arg(long, default_value = "/etc/door/door.toml")]
-        config: PathBuf,
+        /// A configuration file to use instead of the one built into this binary.
+        #[arg(long)]
+        config: Option<PathBuf>,
     },
     /// Issue a certificate by DNS through Cloudflare and share it with every machine.
     /// Needs CLOUDFLARE_API_TOKEN. Use it before pointing a hostname at these machines.
     Issue {
-        #[arg(long, default_value = "/etc/door/door.toml")]
-        config: PathBuf,
+        /// A configuration file to use instead of the one built into this binary.
+        #[arg(long)]
+        config: Option<PathBuf>,
         #[arg(required = true)]
         names: Vec<String>,
     },
     /// Read the configuration and report whether it is valid.
     Check {
-        #[arg(long, default_value = "/etc/door/door.toml")]
-        config: PathBuf,
+        /// A configuration file to use instead of the one built into this binary.
+        #[arg(long)]
+        config: Option<PathBuf>,
     },
 }
 
@@ -79,7 +83,7 @@ fn main() -> anyhow::Result<()> {
         Command::SelfUpdate { config } => runtime.block_on(self_update(config)),
         Command::Issue { config, names } => runtime.block_on(issue(config, names)),
         Command::Check { config } => {
-            let config = Config::load(&config)?;
+            let config = Config::load(config.as_deref())?;
             println!(
                 "ok: {} sites, analysis on {}",
                 config.sites.len(),
@@ -144,8 +148,8 @@ async fn open_acme(
     Ok(acme)
 }
 
-async fn serve(config_path: PathBuf) -> anyhow::Result<()> {
-    let config = Config::load(&config_path)?;
+async fn serve(config_path: Option<PathBuf>) -> anyhow::Result<()> {
+    let config = Config::load(config_path.as_deref())?;
     let secrets = Secrets::from_env()?;
     let node: Arc<str> = config.node_name()?.into();
     tokio::fs::create_dir_all(&config.data_dir).await?;
@@ -376,8 +380,8 @@ async fn wait_for_signal() {
     }
 }
 
-async fn self_update(config_path: PathBuf) -> anyhow::Result<()> {
-    let config = Config::load(&config_path)?;
+async fn self_update(config_path: Option<PathBuf>) -> anyhow::Result<()> {
+    let config = Config::load(config_path.as_deref())?;
     let node = config.node_name()?;
     let wait_for = match (&config.update.first, &config.nodes_domain) {
         (Some(first), Some(domain)) if first != &node => Some(door_update::Canary {
@@ -404,8 +408,8 @@ async fn self_update(config_path: PathBuf) -> anyhow::Result<()> {
     std::process::exit(outcome.exit_code());
 }
 
-async fn issue(config_path: PathBuf, names: Vec<String>) -> anyhow::Result<()> {
-    let config = Config::load(&config_path)?;
+async fn issue(config_path: Option<PathBuf>, names: Vec<String>) -> anyhow::Result<()> {
+    let config = Config::load(config_path.as_deref())?;
     let secrets = Secrets::from_env()?;
     if secrets.derive("share").is_none() {
         bail!("DOOR_SECRET is not set, so the certificate could not be shared with the machines");
