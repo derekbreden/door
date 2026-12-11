@@ -3,6 +3,8 @@ name: build
 on:
   push:
     branches: [main]
+    # A push that changes only documentation releases nothing, so machines do not restart for it.
+    paths-ignore: ['**.md']
   workflow_dispatch:
 
 # Releases are made one at a time, in push order; machines always take the latest.
