@@ -53,3 +53,35 @@ source = { repo = "derekbreden/mithril-myth", ref = "gh-pages" }
 name = "htmelf"
 hosts = ["htmelf.derekbreden.com"]
 source = { repo = "derekbreden/htmelf", ref = "gh-pages" }
+
+# Sites on their own domains. The www name forwards to the bare domain, as it did on GitHub Pages.
+
+[[site]]
+name = "politeconfessions"
+hosts = ["politeconfessions.com"]
+source = { repo = "derekbreden/polite-confessions", dir = "docs" }
+
+[[site]]
+name = "politeconfessions"
+hosts = ["www.politeconfessions.com"]
+redirect = { to = "https://politeconfessions.com" }
+
+[[site]]
+name = "shortbigwords"
+hosts = ["shortbigwords.com"]
+source = { repo = "derekbreden/shortbigwords", dir = "docs" }
+
+[[site]]
+name = "shortbigwords"
+hosts = ["www.shortbigwords.com"]
+redirect = { to = "https://shortbigwords.com" }
+
+[[site]]
+name = "meremetaphor"
+hosts = ["meremetaphor.com"]
+source = { repo = "derekbreden/meremetaphor" }
+
+[[site]]
+name = "meremetaphor"
+hosts = ["www.meremetaphor.com"]
+redirect = { to = "https://meremetaphor.com" }
