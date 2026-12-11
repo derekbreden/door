@@ -63,6 +63,11 @@ visitors ──▶ health-checked DNS ──▶ machines running door ──▶ 
   machines through object storage, sealed with a key only the machines hold.
 - Static sites are kept in step with their GitHub repositories and served the way GitHub Pages
   serves them.
+- Old `derekbreden.github.io/<project>/` links forward here. Each project page's repository
+  names its address to GitHub Pages: a `CNAME` file where Pages publishes a branch, the
+  custom-domain setting where a workflow publishes. GitHub answers the old address with a
+  redirect to that name. Its "DNS check unsuccessful" warning on those settings is expected,
+  because the names point at these machines and not at GitHub.
 - Every push to `main` is built and released by GitHub Actions. One machine takes a new build
   first; the others follow once it has run healthily for ten minutes.
 
