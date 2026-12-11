@@ -94,10 +94,10 @@ struct VisitRow {
 pub fn list(
     conn: &Connection,
     f: &Filter,
-    sites: &[String],
+    sites: &[db::Site],
     now: i64,
 ) -> Result<(String, String), DbError> {
-    let w = f.range.window(now, db::first_ts(conn)?);
+    let w = f.range.window(now);
     let cond = KINDS
         .iter()
         .find(|k| k.0 == f.kind)
@@ -199,14 +199,14 @@ pub fn list(
             let _ = write!(
                 h,
                 "<a class=\"pill{}\" href=\"/visits?{}&amp;site={}\">{}</a>",
-                if f.site.as_deref() == Some(s) {
+                if f.site.as_deref() == Some(s.name.as_str()) {
                     " on"
                 } else {
                     ""
                 },
                 f.query("site"),
-                url(s),
-                esc(s)
+                url(&s.name),
+                esc(s.label())
             );
         }
         h.push_str("</div>");

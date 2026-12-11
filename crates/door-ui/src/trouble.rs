@@ -17,7 +17,7 @@ pub fn page(
     site: Option<&str>,
     now: i64,
 ) -> Result<(String, String), DbError> {
-    let w = range.window(now, db::first_ts(conn)?);
+    let w = range.window(now);
     let p = params![w.start, w.end, site];
     let mut h = String::new();
 

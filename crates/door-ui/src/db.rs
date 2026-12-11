@@ -145,23 +145,21 @@ pub const DAY: i64 = 24 * HOUR;
 /// The time-range switch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Range {
-    Day,
-    Week,
     Month,
-    All,
+    Week,
+    Day,
 }
 
 impl Range {
-    pub const ALL: [Range; 4] = [Range::Day, Range::Week, Range::Month, Range::All];
+    /// In the order the switch shows them.
+    pub const ALL: [Range; 3] = [Range::Month, Range::Week, Range::Day];
 
-    /// Reads the `range` query value; anything unrecognised means the last 7 days.
+    /// Reads the `range` query value; anything missing or unrecognised means the last 30 days.
     pub fn parse(value: Option<&str>) -> Range {
         match value.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
             Some("24h" | "1d" | "day" | "today") => Range::Day,
             Some("7d" | "week" | "1w") => Range::Week,
-            Some("30d" | "month" | "1m") => Range::Month,
-            Some("all" | "everything") => Range::All,
-            _ => Range::Week,
+            _ => Range::Month,
         }
     }
 
@@ -170,17 +168,15 @@ impl Range {
             Range::Day => "24h",
             Range::Week => "7d",
             Range::Month => "30d",
-            Range::All => "all",
         }
     }
 
-    /// For the switch: `24 hours`.
+    /// For the switch: `1 day`.
     pub fn short(self) -> &'static str {
         match self {
-            Range::Day => "24 hours",
+            Range::Day => "1 day",
             Range::Week => "7 days",
             Range::Month => "30 days",
-            Range::All => "All time",
         }
     }
 
@@ -190,45 +186,34 @@ impl Range {
             Range::Day => "in the last 24 hours",
             Range::Week => "in the last 7 days",
             Range::Month => "in the last 30 days",
-            Range::All => "so far",
         }
     }
 
-    /// The window and chart buckets for this range. `first_ts` is the oldest record, used
-    /// only for `All`.
-    pub fn window(self, now: i64, first_ts: Option<i64>) -> Window {
+    /// What one chart point stands for: `an hour`.
+    pub fn point(self) -> &'static str {
+        match self {
+            Range::Day => "an hour",
+            Range::Week => "six hours",
+            Range::Month => "a day",
+        }
+    }
+
+    /// The window and chart buckets for this range. The last bucket holds `now`.
+    pub fn window(self, now: i64) -> Window {
         let (bucket, count) = match self {
             Range::Day => (HOUR, 24),
             Range::Week => (6 * HOUR, 28),
             Range::Month => (DAY, 30),
-            Range::All => {
-                let first = first_ts.unwrap_or(now).min(now);
-                let days = ((now - first) / DAY + 1).max(1);
-                if days <= 90 {
-                    (DAY, (days + 1).max(7))
-                } else {
-                    let weeks = days / 7 + 1;
-                    let step = (weeks / 104 + 1) * 7 * DAY;
-                    (step, (days * DAY) / step + 2)
-                }
-            }
         };
         let end = (now.div_euclid(bucket) + 1) * bucket;
         let start = end - bucket * count;
         Window {
-            start: if self == Range::All {
-                i64::MIN / 2
-            } else {
-                start
-            },
+            start,
             end: i64::MAX / 2,
             chart_start: start,
             bucket,
             buckets: count as usize,
-            previous: match self {
-                Range::All => None,
-                _ => Some((start - (end - start), start)),
-            },
+            previous: (start - (end - start), start),
         }
     }
 }
@@ -242,7 +227,7 @@ pub struct Window {
     pub chart_start: i64,
     pub bucket: i64,
     pub buckets: usize,
-    pub previous: Option<(i64, i64)>,
+    pub previous: (i64, i64),
 }
 
 impl Window {
@@ -258,22 +243,110 @@ impl Window {
     pub fn bucket_start(&self, i: usize) -> i64 {
         self.chart_start + self.bucket * i as i64
     }
+
+    /// Where the last chart bucket ends.
+    pub fn chart_end(&self) -> i64 {
+        self.chart_start + self.bucket * self.buckets as i64
+    }
 }
 
-/// Oldest request time, for the `All` range.
-pub fn first_ts(conn: &Connection) -> Result<Option<i64>, DbError> {
-    Ok(one(conn, "SELECT MIN(ts) FROM requests", [], |r| Ok(n(r, 0)))?.flatten())
+/// The site name requests for hosts this server does not answer for are recorded under.
+pub const NO_SITE: &str = "none";
+
+/// A site as the pages name it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Site {
+    /// The configured name, as stored in `requests.site` and used in addresses.
+    pub name: String,
+    /// What people call it: its most requested host, e.g. `shortbigwords.com`.
+    pub domain: String,
 }
 
-/// Every site that has answered at least one request, most active first.
-pub fn sites(conn: &Connection) -> Result<Vec<String>, DbError> {
-    rows(
+impl Site {
+    /// The domain, or plain words for the requests that reached no site.
+    pub fn label(&self) -> &str {
+        if self.name == NO_SITE {
+            NO_SITE_LABEL
+        } else {
+            &self.domain
+        }
+    }
+}
+
+/// How the pages name requests and connections that reached none of the sites.
+pub const NO_SITE_LABEL: &str = "No site: scanners trying the address";
+
+/// Hosts a site's requests named, with how many named each.
+type HostCounts = Vec<(String, i64)>;
+
+/// Every site that has answered at least one request, most active first, each with its domain.
+pub fn sites(conn: &Connection) -> Result<Vec<Site>, DbError> {
+    let pairs = rows(
         conn,
-        "SELECT site FROM requests WHERE site IS NOT NULL AND site != '' GROUP BY site ORDER BY COUNT(*) DESC",
+        "SELECT site, host, COUNT(*) FROM requests WHERE site IS NOT NULL AND site != '' GROUP BY site, host",
         [],
-        |r| Ok(s(r, 0)),
-    )
-    .map(|v| v.into_iter().flatten().collect())
+        |r| Ok((s(r, 0), s(r, 1), z(r, 2))),
+    )?;
+    let mut by_site: Vec<(String, i64, HostCounts)> = Vec::new();
+    for (site, host, n) in pairs {
+        let Some(site) = site else { continue };
+        let at = match by_site.iter().position(|e| e.0 == site) {
+            Some(i) => i,
+            None => {
+                by_site.push((site, 0, Vec::new()));
+                by_site.len() - 1
+            }
+        };
+        if let Some(e) = by_site.get_mut(at) {
+            e.1 += n;
+            if let Some(h) = host {
+                e.2.push((h, n));
+            }
+        }
+    }
+    by_site.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    Ok(by_site
+        .into_iter()
+        .map(|(name, _, hosts)| Site {
+            domain: domain(&hosts).unwrap_or_else(|| name.clone()),
+            name,
+        })
+        .collect())
+}
+
+/// A site's domain from the hosts its requests named and how often: the most requested name,
+/// without a port, counting `www.example.com` as `example.com`.
+pub fn domain(hosts: &[(String, i64)]) -> Option<String> {
+    let mut tally: Vec<(String, i64)> = Vec::new();
+    for (host, n) in hosts {
+        let bare = without_port(host)
+            .trim_end_matches('.')
+            .to_ascii_lowercase();
+        let bare = bare.strip_prefix("www.").unwrap_or(&bare).to_string();
+        if bare.is_empty() {
+            continue;
+        }
+        match tally.iter_mut().find(|t| t.0 == bare) {
+            Some(t) => t.1 += n,
+            None => tally.push((bare, *n)),
+        }
+    }
+    tally
+        .into_iter()
+        .max_by(|a, b| a.1.cmp(&b.1).then_with(|| b.0.cmp(&a.0)))
+        .map(|t| t.0)
+}
+
+fn without_port(host: &str) -> &str {
+    if let Some(rest) = host.strip_prefix('[') {
+        return rest.split(']').next().unwrap_or(rest);
+    }
+    match host.rsplit_once(':') {
+        Some((name, port)) if !name.contains(':') && port.bytes().all(|b| b.is_ascii_digit()) => {
+            name
+        }
+        _ => host,
+    }
 }
 
 /// SQL expression grouping `agent_class` into what the pages show.
@@ -288,30 +361,61 @@ mod tests {
 
     #[test]
     fn range_parsing() {
-        assert_eq!(Range::parse(None), Range::Week);
+        assert_eq!(Range::parse(None), Range::Month);
         assert_eq!(Range::parse(Some("24h")), Range::Day);
-        assert_eq!(Range::parse(Some(" 30D ")), Range::Month);
-        assert_eq!(Range::parse(Some("all")), Range::All);
-        assert_eq!(Range::parse(Some("<script>")), Range::Week);
+        assert_eq!(Range::parse(Some("1d")), Range::Day);
+        assert_eq!(Range::parse(Some(" 7D ")), Range::Week);
+        assert_eq!(Range::parse(Some("30d")), Range::Month);
+        assert_eq!(Range::parse(Some("all")), Range::Month);
+        assert_eq!(Range::parse(Some("<script>")), Range::Month);
         for r in Range::ALL {
             assert_eq!(Range::parse(Some(r.key())), r);
         }
+        assert_eq!(Range::ALL.map(Range::short), ["30 days", "7 days", "1 day"]);
     }
 
     #[test]
     fn windows_cover_now() {
         let now = 1_800_000_123_000_000;
         for r in Range::ALL {
-            let w = r.window(now, Some(now - 40 * DAY));
-            assert!(w.slot(now).is_some(), "{r:?}");
-            assert_eq!(w.slot(now), Some(w.buckets - 1));
-            assert!(w.buckets >= 7);
+            let w = r.window(now);
+            assert_eq!(w.slot(now), Some(w.buckets - 1), "{r:?}");
+            assert!(w.chart_end() > now);
+            assert_eq!(w.previous.1, w.start);
         }
-        let w = Range::Day.window(now, None);
+        let w = Range::Day.window(now);
         assert_eq!(w.buckets, 24);
         assert!(w.slot(now - 25 * HOUR).is_none());
-        let long = Range::All.window(now, Some(now - 3 * 365 * DAY));
-        assert!(long.buckets <= 120);
-        assert!(long.slot(now - 3 * 365 * DAY).is_some());
+        assert_eq!(Range::Month.window(now).buckets, 30);
+        assert_eq!(Range::Week.window(now).bucket, 6 * HOUR);
+    }
+
+    #[test]
+    fn domains_prefer_the_bare_name() {
+        let h = |v: &[(&str, i64)]| -> Vec<(String, i64)> {
+            v.iter().map(|(a, b)| (a.to_string(), *b)).collect()
+        };
+        assert_eq!(
+            domain(&h(&[
+                ("shortbigwords.com", 295),
+                ("shortbigwords.com:443", 10),
+                ("www.shortbigwords.com", 8)
+            ]))
+            .as_deref(),
+            Some("shortbigwords.com")
+        );
+        assert_eq!(
+            domain(&h(&[("www.example.org", 9), ("example.org:443", 2)])).as_deref(),
+            Some("example.org")
+        );
+        assert_eq!(
+            domain(&h(&[("a.example.com", 3), ("b.example.com", 5)])).as_deref(),
+            Some("b.example.com")
+        );
+        assert_eq!(
+            domain(&h(&[("[2001:db8::1]:443", 1)])).as_deref(),
+            Some("2001:db8::1")
+        );
+        assert_eq!(domain(&[]), None);
     }
 }

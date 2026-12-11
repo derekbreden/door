@@ -50,7 +50,7 @@ pub fn page(
     ja4: Option<&str>,
     now: i64,
 ) -> Result<(String, String), DbError> {
-    let w = range.window(now, db::first_ts(conn)?);
+    let w = range.window(now);
     let p = params![w.start, w.end];
     let scope = "ts >= ?1 AND ts < ?2";
     let mut h = String::new();

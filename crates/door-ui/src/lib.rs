@@ -10,7 +10,7 @@
 //!
 //! | Path | What it shows |
 //! | --- | --- |
-//! | `/` | Overview of every site; `?range=24h\|7d\|30d\|all` |
+//! | `/` | Overview of every site: a line chart of everything recorded, then one per domain, then the numbers; `?range=30d\|7d\|24h` (30 days when absent; `1d` also means 24 hours) |
 //! | `/sites/{site}` | The same for one site, plus entry and exit pages, downloads and how far people got through audio, video and PDFs |
 //! | `/visits` | Visits; filters `site`, `kind` (`people`, `ai_user`, `ai_search`, `ai_train`, `preview`, `other`), `agent`, `path`, `from`, `before` |
 //! | `/visits/{id}` | One visit as a timeline, with everything known about the visitor |
@@ -27,11 +27,15 @@
 //! from the database, where they are unix microseconds as stored. Field names are stable; new
 //! fields may be added.
 //!
-//! * `GET /api/overview?range=24h|7d|30d|all` — the overview: `totals` (`people`, `visits`,
+//! * `GET /api/overview?range=30d|7d|24h` — the overview: `totals` (`people`, `visits`,
 //!   `pages`, `ai_user`, `ai_search`, `ai_train`, `previews`, `other`), `previous` (the same
-//!   for the window just before, absent for `all`), `series` (`bucket_seconds`, `starts`,
-//!   `people`, `machines`), `sites`, `top_pages`, `linking_sites`, `arrivals`, `campaigns`,
-//!   `countries`, `cities`, `devices`, `browsers`, `systems`, `latest` (`ts` in microseconds).
+//!   for the window just before), `series` (`bucket_seconds`, `starts`, `people`, `machines`),
+//!   `activity` (`bucket_seconds`, `starts`, and per bucket `everything`, `people`, `ai`,
+//!   `other_machines`, `probes`: every request plus every connection without one, the four
+//!   adding up to `everything`), `domains` (the same per site, busiest first, with `site`,
+//!   `domain`, `total`, `people`, `pages`; `none` last), `sites`, `top_pages`,
+//!   `linking_sites`, `arrivals`, `campaigns`, `countries`, `cities`, `devices`, `browsers`,
+//!   `systems`, `latest` (`ts` in microseconds).
 //! * `GET /api/sites/{site}?range=...` — the same for one site, plus `entry_pages`,
 //!   `exit_pages`, `pages_per_visit`, `files`, and `media` (per file: `path`, `size`,
 //!   `people`, `median_share` 0–1, `bands` counting visits that received under 10%, 10–25%,
@@ -175,7 +179,7 @@ async fn render<F>(
     f: F,
 ) -> Response
 where
-    F: FnOnce(&Connection, &[String], i64) -> Result<(String, String), DbError> + Send + 'static,
+    F: FnOnce(&Connection, &[db::Site], i64) -> Result<(String, String), DbError> + Send + 'static,
 {
     let now = db::now_us();
     let path = shared.options.db_path.clone();
@@ -255,7 +259,8 @@ async fn site_page(State(s): St, Path(site): Path<String>, Query(q): Params) -> 
     let name = site.clone();
     render(s, Nav::Overview, range, Some(site), move |c, _, now| {
         let o = overview::gather(c, Some(&name), range, now)?;
-        Ok((name.clone(), overview::render(&o, range, now)))
+        let title = o.domain.clone().unwrap_or_else(|| name.clone());
+        Ok((title, overview::render(&o, range, now)))
     })
     .await
 }

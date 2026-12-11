@@ -1,10 +1,11 @@
-//! Inline SVG charts. Bars stretch with `preserveAspectRatio="none"`; every piece of text sits
-//! in HTML beside the SVG so it stays legible at any width. Colours come from CSS classes so
-//! both colour schemes apply.
+//! Inline SVG charts. Bars and lines stretch with `preserveAspectRatio="none"`; every piece of
+//! text sits in HTML beside the SVG so it stays legible at any width. Colours come from CSS
+//! classes so both colour schemes apply. Inline `style` attributes are refused by the page's
+//! Content-Security-Policy, so positions come from classes and the grid, never from `style`.
 
 use std::fmt::Write as _;
 
-use crate::fmt::{compact, esc, int};
+use crate::fmt::{compact, esc, int, iso};
 
 /// One stacked series: CSS colour class (`people`, `machine`, `ai-user` ...), its name, values.
 pub struct Series<'a> {
@@ -132,24 +133,156 @@ fn x_axis(labels: &[String], want: usize) -> String {
     out
 }
 
-/// A small trend line with a soft area beneath.
-pub fn sparkline(values: &[i64], class: &str) -> String {
-    let n = values.len();
-    if n < 2 {
+/// One line of a [`lines`] chart: CSS class suffix (`all`, `people`, `ai`, `other`, `probe`),
+/// its name, and one value per bucket.
+pub struct Line<'a> {
+    pub class: &'a str,
+    pub name: &'a str,
+    pub values: &'a [i64],
+}
+
+/// The buckets a [`lines`] chart covers.
+#[derive(Clone, Copy)]
+pub struct Buckets {
+    /// Unix seconds at the start of the first bucket.
+    pub start: i64,
+    /// Seconds per bucket.
+    pub seconds: i64,
+}
+
+/// A tick value: in full under 10,000, short above.
+fn tick(v: i64) -> String {
+    if v < 10_000 { int(v) } else { compact(v) }
+}
+
+/// Lines over time on one scale from zero, one point per bucket at the bucket's middle. Lines
+/// are drawn in the order given, so the first sits underneath. `small` makes the short
+/// version used for each domain (two y labels, three times). The page script adds the
+/// crosshair and the readout for pointer, touch and keyboard from the `data-` attributes.
+pub fn lines(lines: &[Line<'_>], buckets: Buckets, small: bool, aria: &str) -> String {
+    let n = lines.iter().map(|l| l.values.len()).max().unwrap_or(0);
+    if n == 0 {
         return String::new();
     }
-    let max = values.iter().copied().max().unwrap_or(0).max(1) as f64;
-    let step = 100.0 / (n - 1) as f64;
-    let mut pts = String::new();
-    for (i, v) in values.iter().enumerate() {
-        let y = 30.0 - (*v as f64 / max) * 27.0;
-        let _ = write!(pts, "{:.2},{y:.2} ", i as f64 * step);
+    let top = lines
+        .iter()
+        .flat_map(|l| l.values.iter().copied())
+        .max()
+        .unwrap_or(0);
+    let max = nice_max(top);
+    let mut h = format!(
+        "<figure class=\"lc{}\" data-s=\"{}\" data-b=\"{}\" data-m=\"{max}\">",
+        if small { " sm" } else { "" },
+        buckets.start,
+        buckets.seconds
+    );
+    let _ = write!(
+        h,
+        "<div class=\"plot\" tabindex=\"0\" role=\"img\" aria-label=\"{}\">\
+         <svg viewBox=\"0 0 1000 100\" preserveAspectRatio=\"none\" aria-hidden=\"true\">",
+        esc(aria)
+    );
+    let mid = !small && max >= 2 && max % 2 == 0;
+    let mut grid = vec![0.0];
+    if mid {
+        grid.push(50.0);
     }
+    for y in grid {
+        let _ = write!(
+            h,
+            "<line class=\"lg\" x1=\"0\" x2=\"1000\" y1=\"{y}\" y2=\"{y}\"/>"
+        );
+    }
+    h.push_str("<line class=\"la\" x1=\"0\" x2=\"1000\" y1=\"100\" y2=\"100\"/>");
+    let step = 1000.0 / n as f64;
+    for l in lines {
+        let mut d = String::new();
+        let mut csv = String::new();
+        for i in 0..n {
+            let v = l.values.get(i).copied().unwrap_or(0).max(0);
+            let x = (i as f64 + 0.5) * step;
+            let y = 100.0 - v as f64 / max as f64 * 100.0;
+            let _ = write!(d, "{}{x:.1},{y:.2}", if i == 0 { "M" } else { "L" });
+            if i > 0 {
+                csv.push(',');
+            }
+            let _ = write!(csv, "{v}");
+        }
+        let _ = write!(
+            h,
+            "<path class=\"ln ln-{}\" d=\"{d}\" data-k=\"{}\" data-n=\"{}\" data-v=\"{csv}\"/>",
+            l.class,
+            l.class,
+            esc(l.name)
+        );
+    }
+    h.push_str("</svg>");
+    let _ = write!(h, "<span class=\"yv yt\">{}</span>", tick(max));
+    if mid {
+        let _ = write!(h, "<span class=\"yv ym\">{}</span>", tick(max / 2));
+    }
+    h.push_str("<span class=\"yv yb\">0</span></div>");
+    h.push_str(&time_axis(n, buckets, if small { 3 } else { 5 }));
+    h.push_str("</figure>");
+    h
+}
+
+/// The times under a [`lines`] chart: one grid cell per bucket, `want` of them labelled,
+/// written in UTC and rewritten by the page script into the viewer's time zone.
+fn time_axis(n: usize, b: Buckets, want: usize) -> String {
+    let hourly = b.seconds < 6 * 3_600;
+    let k = want.min(n).max(2);
+    let marks: Vec<usize> = (0..k).map(|j| j * (n - 1) / (k - 1)).collect();
+    let mut h = String::from("<div class=\"xa\" aria-hidden=\"true\">");
+    for i in 0..n {
+        if let Some(j) = marks.iter().position(|&m| m == i) {
+            let ts = (b.start + b.seconds * i as i64).saturating_mul(1_000_000);
+            let text = if hourly {
+                crate::fmt::hour_minute(ts)
+            } else {
+                crate::fmt::day_month(ts)
+            };
+            // Every other inner label gives way on a phone.
+            let _ = write!(
+                h,
+                "<span{}><time datetime=\"{}\" data-t=\"{}\">{text}</time></span>",
+                if k > 3 && j % 2 == 1 && j + 1 < k {
+                    " class=\"m\""
+                } else {
+                    ""
+                },
+                iso(ts),
+                if hourly { "h" } else { "d" }
+            );
+        } else {
+            h.push_str("<span></span>");
+        }
+    }
+    h.push_str("</div>");
+    h
+}
+
+/// A short stroke drawn the way a [`lines`] line is, for legends.
+pub fn line_key(class: &str) -> String {
     format!(
-        "<svg class=\"spark\" viewBox=\"0 0 100 31\" preserveAspectRatio=\"none\" aria-hidden=\"true\">\
-         <polygon class=\"a-{class}\" points=\"0,31 {pts}100,31\"/>\
-         <polyline class=\"s-{class}\" points=\"{pts}\" fill=\"none\" vector-effect=\"non-scaling-stroke\"/></svg>"
+        "<svg class=\"key\" viewBox=\"0 0 24 10\" aria-hidden=\"true\"><line class=\"ln ln-{class}\" x1=\"2\" x2=\"22\" y1=\"5\" y2=\"5\"/></svg>"
     )
+}
+
+/// A legend for [`lines`]: each line's key, name and total. Items are (class, name, total).
+pub fn line_legend(items: &[(&str, &str, i64)]) -> String {
+    let mut h = String::from("<ul class=\"legend ll\">");
+    for (class, name, total) in items {
+        let _ = write!(
+            h,
+            "<li>{}{} <b>{}</b></li>",
+            line_key(class),
+            esc(name),
+            int(*total)
+        );
+    }
+    h.push_str("</ul>");
+    h
 }
 
 /// A thin horizontal bar showing `value` against `max`.
@@ -265,7 +398,113 @@ mod tests {
         );
         assert!(!html.contains("<a>"));
         assert!(html.contains("&lt;a&gt;"));
-        assert!(sparkline(&[1], "people").is_empty());
         assert!(shares(&[("people", "p", 0)]).is_empty());
+    }
+
+    fn points(html: &str, class: &str) -> Vec<(f64, f64)> {
+        let at = html.find(&format!("ln-{class}\" d=\"M")).unwrap();
+        let d = &html[at + class.len() + 9..];
+        let d = &d[..d.find('"').unwrap()];
+        d.split(['M', 'L'])
+            .filter(|p| !p.is_empty())
+            .map(|p| {
+                let (x, y) = p.split_once(',').unwrap();
+                (x.parse().unwrap(), y.parse().unwrap())
+            })
+            .collect()
+    }
+
+    const B: Buckets = Buckets {
+        start: 1_800_000_000,
+        seconds: 3_600,
+    };
+
+    #[test]
+    fn line_charts_draw_ordinary_series() {
+        let a = [0, 4, 10, 6];
+        let b = [0, 1, 2, 3];
+        let html = lines(
+            &[
+                Line {
+                    class: "all",
+                    name: "Everything",
+                    values: &a,
+                },
+                Line {
+                    class: "people",
+                    name: "People",
+                    values: &b,
+                },
+            ],
+            B,
+            false,
+            "Activity",
+        );
+        let p = points(&html, "all");
+        assert_eq!(p.len(), 4);
+        assert_eq!(p[0], (125.0, 100.0));
+        assert_eq!(p[2], (625.0, 0.0), "the peak reaches the top of a 10 scale");
+        assert!(html.contains("data-m=\"10\""));
+        assert!(html.contains("<span class=\"yv yt\">10</span>"));
+        assert!(html.contains("<span class=\"yv ym\">5</span>"));
+        assert!(html.contains("data-v=\"0,1,2,3\"") && html.contains("data-n=\"People\""));
+        assert!(html.find("ln-all").unwrap() < html.find("ln-people").unwrap());
+        assert!(html.contains("tabindex=\"0\"") && html.contains("aria-label=\"Activity\""));
+        assert_eq!(html.matches("<time ").count(), 4);
+        assert!(!html.contains("NaN") && !html.contains("inf"));
+        assert!(!html.contains("style="), "the CSP refuses style attributes");
+    }
+
+    #[test]
+    fn line_charts_survive_all_zero_series() {
+        let z = [0; 30];
+        let html = lines(
+            &[Line {
+                class: "all",
+                name: "Everything",
+                values: &z,
+            }],
+            Buckets {
+                start: 0,
+                seconds: 86_400,
+            },
+            true,
+            "x",
+        );
+        assert!(points(&html, "all").iter().all(|p| p.1 == 100.0));
+        assert!(html.contains("<span class=\"yv yt\">1</span>"));
+        assert!(!html.contains("NaN") && !html.contains("inf"));
+        assert_eq!(html.matches("<time ").count(), 3);
+        assert_eq!(html.matches("<span").count(), 2 + 30);
+        assert!(lines(&[], B, false, "x").is_empty());
+    }
+
+    #[test]
+    fn line_charts_show_a_single_busy_bucket() {
+        let mut v = [0; 30];
+        v[29] = 7;
+        let html = lines(
+            &[Line {
+                class: "probe",
+                name: "Probes <&>",
+                values: &v,
+            }],
+            Buckets {
+                start: 0,
+                seconds: 86_400,
+            },
+            false,
+            "x",
+        );
+        let p = points(&html, "probe");
+        assert_eq!(p.len(), 30);
+        assert!(p[..29].iter().all(|p| p.1 == 100.0));
+        assert!(
+            (p[29].1 - 30.0).abs() < 0.01,
+            "7 of a 10 scale: {:?}",
+            p[29]
+        );
+        assert!(html.contains("data-n=\"Probes &lt;&amp;&gt;\""));
+        assert!(html.contains("<span class=\"yv ym\">5</span>"));
     }
 }

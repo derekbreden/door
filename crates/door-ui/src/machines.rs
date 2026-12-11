@@ -88,7 +88,7 @@ const SECTIONS: [(&str, &str, &str, &[&str]); 8] = [
 ];
 
 pub fn page(conn: &Connection, range: Range, now: i64) -> Result<(String, String), DbError> {
-    let w = range.window(now, db::first_ts(conn)?);
+    let w = range.window(now);
     let mut agents = rows(
         conn,
         "SELECT agent_class, agent_name, crawler_verdict, crawler_operator, COUNT(*), COUNT(DISTINCT net), \

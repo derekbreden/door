@@ -119,7 +119,8 @@ async fn every_page_renders_with_an_empty_database() {
         assert_eq!(status, StatusCode::OK, "{uri}: {body}");
     }
     let (_, _, body) = get(&app, "/").await;
-    assert!(body.contains("No activity in the last 7 days"));
+    assert!(body.contains("No activity in the last 30 days"));
+    assert!(body.contains("Nothing was recorded in the last 30 days."));
     for uri in ["/visits/nope", "/records/nope", "/no/such/page"] {
         let (status, _, body) = get(&app, uri).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{uri}");
@@ -250,7 +251,7 @@ async fn json_api() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
     let (_, _, body) = get(&app, "/api/overview").await;
     let v: serde_json::Value = serde_json::from_str(&body).unwrap();
-    assert_eq!(v["range"], "7d");
+    assert_eq!(v["range"], "30d");
 
     let (status, _, body) = get(&app, "/health").await;
     assert_eq!(status, StatusCode::OK);
@@ -472,4 +473,292 @@ async fn real_and_borrowed_crawler_names_are_told_apart() {
     assert!(bots.contains("<b>Googlebot</b>") && !bots.contains("not from Google’s"));
     let (_, _, overview) = get(&app, "/?range=30d").await;
     assert_eq!(overview.matches("counted per day").count(), 1);
+}
+
+/// The `<nav class="seg">` range switch in `body`, as (label, link) pairs.
+fn switch(body: &str) -> Option<Vec<(String, String)>> {
+    let nav = body
+        .split("<nav class=\"seg\" aria-label=\"Time range\">")
+        .nth(1)?;
+    let nav = nav.split("</nav>").next()?;
+    Some(
+        nav.split("<a href=\"")
+            .skip(1)
+            .map(|a| {
+                let href = a.split('"').next().unwrap_or("").to_string();
+                let label = a
+                    .split('>')
+                    .nth(1)
+                    .unwrap_or("")
+                    .trim_end_matches("</a")
+                    .to_string();
+                (label, href)
+            })
+            .collect(),
+    )
+}
+
+#[tokio::test]
+async fn the_range_switch_is_three_buttons_and_defaults_to_30_days() {
+    let (_dir, path, _) = fixture_db();
+    let app = app(&path);
+    let mut with_switch = 0;
+    for uri in PAGES {
+        let (_, _, body) = get(&app, uri).await;
+        let Some(buttons) = switch(&body) else {
+            continue;
+        };
+        with_switch += 1;
+        let labels: Vec<&str> = buttons.iter().map(|b| b.0.as_str()).collect();
+        assert_eq!(labels, ["30 days", "7 days", "1 day"], "{uri}");
+        assert!(buttons[0].1.ends_with("range=30d"), "{uri}: {buttons:?}");
+        assert!(buttons[2].1.ends_with("range=24h"), "{uri}: {buttons:?}");
+        assert!(!body.contains("All time"), "{uri}");
+        let on = body.split("<nav class=\"seg\"").nth(1).unwrap();
+        let on = on.split("class=\"on\">").nth(1).unwrap();
+        let expected = if uri.contains("range=24h") {
+            "1 day"
+        } else if uri.contains("range=7d") {
+            "7 days"
+        } else {
+            "30 days"
+        };
+        assert!(on.starts_with(expected), "{uri} highlights {on:.20}");
+    }
+    assert!(with_switch >= 10, "{with_switch}");
+    for uri in ["/?range=1d", "/machines?range=1d"] {
+        let (_, _, body) = get(&app, uri).await;
+        assert!(body.contains("class=\"on\">1 day</a>"), "{uri}");
+    }
+}
+
+#[tokio::test]
+async fn the_first_page_leads_with_the_buttons_and_the_chart() {
+    let (_dir, path, _) = fixture_db();
+    let app = app(&path);
+    let (_, _, body) = get(&app, "/").await;
+    let main = body.split("<main>").nth(1).unwrap();
+    let at = |s: &str| main.find(s).unwrap_or_else(|| panic!("no {s}"));
+    assert!(main.starts_with("<div class=\"ranges\"><nav class=\"seg\""));
+    assert!(at("<h1>All recorded activity</h1>") < at("<figure class=\"lc\""));
+    assert!(at("<figure class=\"lc\"") < at("id=\"domains\""));
+    assert!(at("id=\"domains\"") < at("<div class=\"tiles\">"));
+    assert!(at("<div class=\"tiles\">") < at("Pages people read"));
+    assert!(!main.contains("People and machines over time"));
+    for name in [
+        "Everything",
+        "People",
+        "AI",
+        "Other machines",
+        "Probes and scanners",
+    ] {
+        assert!(main.contains(&format!("data-n=\"{name}\"")), "{name}");
+    }
+    assert!(main.contains("One point is a day."));
+    let (_, _, day) = get(&app, "/?range=24h").await;
+    assert!(day.contains("One point is an hour."));
+}
+
+#[tokio::test]
+async fn the_four_kinds_add_up_to_everything() {
+    let (_dir, path, summary) = fixture_db();
+    let app = app(&path);
+    for range in ["30d", "7d", "24h"] {
+        let (_, _, body) = get(&app, &format!("/api/overview?range={range}")).await;
+        let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+        let mut sets = vec![v["activity"].clone()];
+        sets.extend(v["domains"].as_array().unwrap().iter().cloned());
+        for a in &sets {
+            let col = |k: &str| -> Vec<i64> {
+                a[k].as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|x| x.as_i64().unwrap())
+                    .collect()
+            };
+            let all = col("everything");
+            assert!(!all.is_empty());
+            for (i, total) in all.iter().enumerate() {
+                let sum: i64 = ["people", "ai", "other_machines", "probes"]
+                    .iter()
+                    .map(|k| col(k)[i])
+                    .sum();
+                assert_eq!(sum, *total, "{range} bucket {i}");
+            }
+        }
+        if range == "30d" {
+            let all: i64 = v["activity"]["everything"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|x| x.as_i64().unwrap())
+                .sum();
+            let w = crate::db::Range::Month.window(crate::db::now_us());
+            let conn = rusqlite::Connection::open(&path).unwrap();
+            let count = |table: &str| -> i64 {
+                conn.query_row(
+                    &format!("SELECT COUNT(*) FROM {table} WHERE ts >= ?1 AND ts < ?2"),
+                    [w.chart_start, w.chart_end()],
+                    |r| r.get(0),
+                )
+                .unwrap()
+            };
+            assert_eq!(all, count("requests") + count("connections"));
+            assert!(all as usize > summary.requests / 2);
+            let split: i64 = v["domains"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|d| d["total"].as_i64().unwrap())
+                .sum();
+            assert_eq!(split, all, "the domains share out everything");
+        }
+    }
+}
+
+/// A small database like the first hours of the real one: a few sites reached by several
+/// host names, requests for names the server does not answer for, and silent connections,
+/// all in the last hour.
+fn early_db(now: i64) -> (tempfile::TempDir, std::path::PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("early.sqlite3");
+    fixture::create_empty(&path).unwrap();
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    let mut n = 0;
+    let mut req = |site: &str, host: &str, class: Option<&str>, kind: &str, count: usize| {
+        for _ in 0..count {
+            n += 1;
+            conn.execute(
+                "INSERT INTO requests (id, ts, day, node, site, host, path, agent_class, kind, visitor, raw) \
+                 VALUES (?1, ?2, '2027-01-15', 'a', ?3, ?4, '/', ?5, ?6, ?7, '{}')",
+                rusqlite::params![
+                    format!("r{n}"),
+                    now - 600_000_000 - n,
+                    site,
+                    host,
+                    class,
+                    kind,
+                    format!("v{}", n % 3)
+                ],
+            )
+            .unwrap();
+        }
+    };
+    req("tiny", "tiny.example.org", Some("bot"), "page", 3);
+    req("words", "words.example.com", Some("human"), "page", 6);
+    req("words", "www.words.example.com", Some("human"), "asset", 4);
+    req(
+        "words",
+        "words.example.com:443",
+        Some("ai_train"),
+        "page",
+        2,
+    );
+    req("words", "words.example.com", Some("probe"), "error", 1);
+    req("words", "words.example.com", None, "page", 1);
+    req(
+        "confessions",
+        "www.confessions.example",
+        Some("tool"),
+        "page",
+        5,
+    );
+    req(
+        "confessions",
+        "www.confessions.example",
+        Some("human"),
+        "page",
+        2,
+    );
+    req(
+        "confessions",
+        "confessions.example",
+        Some("ai_user"),
+        "page",
+        2,
+    );
+    req("none", "192.0.2.1", Some("probe"), "error", 7);
+    for i in 0..4 {
+        conn.execute(
+            "INSERT INTO connections (id, ts, day, node, raw) VALUES (?1, ?2, '2027-01-15', 'a', '{}')",
+            rusqlite::params![format!("c{i}"), now - 300_000_000 - i],
+        )
+        .unwrap();
+    }
+    (dir, path)
+}
+
+#[tokio::test]
+async fn the_split_is_one_chart_per_domain_busiest_first() {
+    let now = crate::db::now_us();
+    let (_dir, path) = early_db(now);
+    let app = app(&path);
+    let (_, _, body) = get(&app, "/").await;
+    let split = body.split("id=\"domains\"").nth(1).unwrap();
+    let split = split.split("</section>").next().unwrap();
+    let names: Vec<&str> = split
+        .split("<a class=\"dn\" href=\"")
+        .skip(1)
+        .map(|a| a.split('>').nth(1).unwrap().trim_end_matches("</a"))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "words.example.com",
+            "confessions.example",
+            "tiny.example.org",
+            "No site: scanners trying the address"
+        ]
+    );
+    assert_eq!(split.matches("<figure class=\"lc sm\"").count(), 4);
+    assert!(split.contains("href=\"/sites/words?range=30d\""));
+    assert!(split.contains("href=\"/sites/none?range=30d\""));
+    assert!(split.contains(
+        "<span class=\"dt\" title=\"Everything recorded in the last 30 days\">14</span>"
+    ));
+    assert!(split.contains(
+        "<span class=\"dt\" title=\"Everything recorded in the last 30 days\">11</span>"
+    ));
+    assert!(split.contains("3 people · 6 pages"), "{split}");
+    assert!(!split.contains(">words<"), "site names stay out of sight");
+    // The header menu names domains too.
+    let menu = body.split("<details class=\"menu\">").nth(1).unwrap();
+    assert!(menu.contains(">words.example.com</a>") && menu.contains(">confessions.example</a>"));
+
+    let (_, _, json) = get(&app, "/api/overview").await;
+    let v: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let all = v["activity"]["everything"].as_array().unwrap();
+    assert_eq!(all.len(), 30);
+    assert!(
+        all[..29].iter().all(|x| x == 0),
+        "only the last day holds anything"
+    );
+    assert_eq!(all[29], 33 + 4);
+    assert_eq!(v["activity"]["probes"][29], 1 + 7 + 4);
+    assert_eq!(v["activity"]["ai"][29], 4);
+}
+
+#[tokio::test]
+async fn a_filtered_page_shows_its_domain_alone() {
+    let now = crate::db::now_us();
+    let (_dir, path) = early_db(now);
+    let app = app(&path);
+    let (status, _, body) = get(&app, "/sites/words?range=24h").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("<title>words.example.com · example.com</title>"));
+    assert!(body.contains("<h1>Recorded activity on words.example.com</h1>"));
+    assert!(body.contains("Other sites are left out."));
+    assert!(!body.contains("id=\"domains\""));
+    assert!(body.contains("href=\"/?range=24h#domains\">← All sites, side by side</a>"));
+    assert!(body.contains("<summary>words.example.com</summary>"));
+    assert!(
+        body.contains("Everything <b>14</b>"),
+        "only words: 14 requests, no connections"
+    );
+    let (_, _, none) = get(&app, "/sites/none").await;
+    assert!(
+        none.contains("Everything <b>11</b>"),
+        "7 requests and 4 silent connections"
+    );
+    assert!(none.contains("Probes and scanners <b>11</b>"));
 }

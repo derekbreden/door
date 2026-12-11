@@ -6,7 +6,7 @@ use std::fmt::Write as _;
 use rusqlite::{Connection, params};
 use serde::Serialize;
 
-use crate::chart::{self, Series};
+use crate::chart::{self, Buckets, Line};
 use crate::db::{self, DbError, Range, Window, n, rows, s, z};
 use crate::fmt::{self, esc, int, url};
 use crate::html::{self, Item, bars, card, empty};
@@ -46,6 +46,84 @@ pub struct TimeSeries {
     pub people: Vec<i64>,
     /// Everything fetched by machines.
     pub machines: Vec<i64>,
+}
+
+/// Every recorded request and every connection that ended without one, split into the four
+/// kinds the first chart draws. Each vector holds one value per chart bucket, and `people`,
+/// `ai`, `other_machines` and `probes` add up to `everything` in every bucket.
+#[derive(Debug, Clone, Serialize)]
+pub struct Lines {
+    pub everything: Vec<i64>,
+    /// `agent_class = 'human'`.
+    pub people: Vec<i64>,
+    /// AI assistants, search indexers and training crawlers.
+    pub ai: Vec<i64>,
+    /// Search engines, link previews, monitors, tools, unknown and unclassified.
+    pub other_machines: Vec<i64>,
+    /// Probes, plus every connection that ended without a request.
+    pub probes: Vec<i64>,
+}
+
+impl Lines {
+    fn new(buckets: usize) -> Lines {
+        Lines {
+            everything: vec![0; buckets],
+            people: vec![0; buckets],
+            ai: vec![0; buckets],
+            other_machines: vec![0; buckets],
+            probes: vec![0; buckets],
+        }
+    }
+
+    /// Adds `count` to bucket `i` of the line `kind` from [`LINE_SQL`], and to `everything`.
+    fn add(&mut self, kind: i64, i: usize, count: i64) {
+        let line = match kind {
+            1 => &mut self.people,
+            2 => &mut self.ai,
+            4 => &mut self.probes,
+            _ => &mut self.other_machines,
+        };
+        if let (Some(v), Some(all)) = (line.get_mut(i), self.everything.get_mut(i)) {
+            *v += count;
+            *all += count;
+        }
+    }
+
+    pub fn total(&self) -> i64 {
+        self.everything.iter().sum()
+    }
+}
+
+/// Which of [`Lines`] a request belongs to: 1 people, 2 AI, 3 other machines, 4 probes.
+const LINE_SQL: &str = "CASE WHEN agent_class = 'human' THEN 1 \
+    WHEN agent_class IN ('ai_user','ai_search','ai_train') THEN 2 \
+    WHEN agent_class = 'probe' THEN 4 ELSE 3 END";
+
+/// Everything recorded over the range, for the first chart.
+#[derive(Debug, Serialize)]
+pub struct Recorded {
+    pub bucket_seconds: i64,
+    /// Unix seconds at the start of each bucket.
+    pub starts: Vec<i64>,
+    #[serde(flatten)]
+    pub lines: Lines,
+}
+
+/// One domain's share of [`Recorded`].
+#[derive(Debug, Serialize)]
+pub struct DomainActivity {
+    /// The site name used in addresses (`/sites/{site}`); `none` for requests to hosts the
+    /// server does not answer for and connections that never made a request.
+    pub site: String,
+    /// What the page calls it: the site's most requested host, e.g. `shortbigwords.com`.
+    pub domain: String,
+    pub total: i64,
+    /// People, counted per day as in [`Totals`].
+    pub people: i64,
+    /// Pages people read.
+    pub pages: i64,
+    #[serde(flatten)]
+    pub lines: Lines,
 }
 
 #[derive(Debug, Serialize)]
@@ -148,10 +226,16 @@ pub struct MediaProgress {
 pub struct Overview {
     pub range: &'static str,
     pub site: Option<String>,
+    /// The filtered site's domain, when there is a filter.
+    pub domain: Option<String>,
     pub generated_ts: i64,
     pub totals: Totals,
     pub previous: Option<Totals>,
     pub series: TimeSeries,
+    /// Everything recorded, for the first chart.
+    pub activity: Recorded,
+    /// The same split by domain, busiest first, then `none`. Empty with a filter.
+    pub domains: Vec<DomainActivity>,
     pub sites: Vec<SiteCard>,
     pub top_pages: Vec<PageRow>,
     pub linking_sites: Vec<Count>,
@@ -217,6 +301,111 @@ fn counts(
     })
 }
 
+/// Everything recorded in the chart window, in total and per domain. With a `site` filter
+/// only that site counts and the per-domain list is empty; connections that never made a
+/// request count with no site (`none`).
+fn recorded(
+    conn: &Connection,
+    w: &Window,
+    site: Option<&str>,
+    known: &[db::Site],
+) -> Result<(Recorded, Vec<DomainActivity>), DbError> {
+    let (start, end) = (w.chart_start, w.chart_end());
+    let slot = |b: i64| usize::try_from(b).ok().filter(|i| *i < w.buckets);
+    let mut all = Lines::new(w.buckets);
+    let mut per: Vec<(String, Lines)> = Vec::new();
+    let mut add = |name: String, kind: i64, i: usize, count: i64| {
+        all.add(kind, i, count);
+        if site.is_none() {
+            match per.iter_mut().find(|p| p.0 == name) {
+                Some(p) => p.1.add(kind, i, count),
+                None => {
+                    let mut l = Lines::new(w.buckets);
+                    l.add(kind, i, count);
+                    per.push((name, l));
+                }
+            }
+        }
+    };
+    let sql = format!(
+        "SELECT CASE WHEN site IS NULL OR site = '' THEN '{}' ELSE site END, (ts - ?1) / ?3, \
+         {LINE_SQL}, COUNT(*) FROM requests WHERE ts >= ?1 AND ts < ?2 \
+         AND (?4 IS NULL OR site = ?4) GROUP BY 1, 2, 3",
+        db::NO_SITE
+    );
+    {
+        let mut stmt = conn.prepare_cached(&sql)?;
+        let mut q = stmt.query(params![start, end, w.bucket, site])?;
+        while let Some(r) = q.next()? {
+            if let Some(i) = slot(z(r, 1)) {
+                add(s(r, 0).unwrap_or_default(), z(r, 2), i, z(r, 3));
+            }
+        }
+    }
+    if site.is_none_or(|s| s == db::NO_SITE) {
+        let mut stmt = conn.prepare_cached(
+            "SELECT (ts - ?1) / ?3, COUNT(*) FROM connections WHERE ts >= ?1 AND ts < ?2 GROUP BY 1",
+        )?;
+        let mut q = stmt.query(params![start, end, w.bucket])?;
+        while let Some(r) = q.next()? {
+            if let Some(i) = slot(z(r, 0)) {
+                add(db::NO_SITE.to_string(), 4, i, z(r, 1));
+            }
+        }
+    }
+    let mut domains = Vec::new();
+    if site.is_none() && !per.is_empty() {
+        let people: BTreeMap<String, (i64, i64)> = rows(
+            conn,
+            &format!(
+                "SELECT site, COUNT(DISTINCT CASE WHEN agent_class = 'human' THEN {PERSON} END), \
+                 SUM(agent_class = 'human' AND kind = 'page') FROM requests \
+                 WHERE ts >= ?1 AND ts < ?2 AND site IS NOT NULL GROUP BY site"
+            ),
+            params![start, end],
+            |r| Ok((s(r, 0).unwrap_or_default(), (z(r, 1), z(r, 2)))),
+        )?
+        .into_iter()
+        .collect();
+        for (name, lines) in per {
+            let total = lines.total();
+            if total <= 0 {
+                continue;
+            }
+            let (people, pages) = people.get(&name).copied().unwrap_or((0, 0));
+            let domain = match known.iter().find(|k| k.name == name) {
+                Some(k) => k.label().to_string(),
+                None if name == db::NO_SITE => db::NO_SITE_LABEL.to_string(),
+                None => name.clone(),
+            };
+            domains.push(DomainActivity {
+                site: name,
+                domain,
+                total,
+                people,
+                pages,
+                lines,
+            });
+        }
+        domains.sort_by(|a, b| {
+            (a.site == db::NO_SITE)
+                .cmp(&(b.site == db::NO_SITE))
+                .then(b.total.cmp(&a.total))
+                .then_with(|| a.domain.cmp(&b.domain))
+        });
+    }
+    Ok((
+        Recorded {
+            bucket_seconds: w.bucket / 1_000_000,
+            starts: (0..w.buckets)
+                .map(|i| w.bucket_start(i) / 1_000_000)
+                .collect(),
+            lines: all,
+        },
+        domains,
+    ))
+}
+
 /// Gathers everything the overview or a site page shows.
 pub fn gather(
     conn: &Connection,
@@ -224,13 +413,12 @@ pub fn gather(
     range: Range,
     now: i64,
 ) -> Result<Overview, DbError> {
-    let w = range.window(now, db::first_ts(conn)?);
+    let w = range.window(now);
     let p = params![w.start, w.end, site];
     let totals = totals(conn, w.start, w.end, site)?;
-    let previous = match w.previous {
-        Some((a, b)) => Some(self::totals(conn, a, b, site)?),
-        None => None,
-    };
+    let previous = Some(self::totals(conn, w.previous.0, w.previous.1, site)?);
+    let known = db::sites(conn)?;
+    let (activity, domains) = recorded(conn, &w, site, &known)?;
 
     let mut people = vec![0i64; w.buckets];
     let mut machines = vec![0i64; w.buckets];
@@ -450,10 +638,18 @@ pub fn gather(
     let mut out = Overview {
         range: range.key(),
         site: site.map(str::to_string),
+        domain: site.map(|name| {
+            known
+                .iter()
+                .find(|k| k.name == name)
+                .map_or_else(|| name.to_string(), |k| k.label().to_string())
+        }),
         generated_ts: now / 1_000_000,
         totals,
         previous,
         series,
+        activity,
+        domains,
         sites,
         top_pages,
         linking_sites,
@@ -749,21 +945,6 @@ fn media_progress(
 
 // ---------------------------------------------------------------- rendering
 
-fn bucket_label(range: Range, ts: i64) -> String {
-    match range {
-        Range::Day => fmt::hour_minute(ts),
-        Range::Week => format!("{} {}", fmt::day_month(ts), fmt::hour_minute(ts)),
-        _ => fmt::day_month(ts),
-    }
-}
-
-fn axis_label(range: Range, ts: i64) -> String {
-    match range {
-        Range::Day => fmt::hour_minute(ts),
-        _ => fmt::day_month(ts),
-    }
-}
-
 pub fn render_tiles(o: &Overview, range: Range, site_q: &str) -> String {
     let t = &o.totals;
     let prev = o.previous;
@@ -825,84 +1006,148 @@ pub fn render_tiles(o: &Overview, range: Range, site_q: &str) -> String {
     h
 }
 
-pub fn render_chart(o: &Overview, range: Range) -> String {
-    let labels: Vec<String> = o
-        .series
-        .starts
+/// The lines of the first chart, in legend order: (class, name, values).
+fn named_lines(l: &Lines) -> [(&'static str, &'static str, &[i64]); 5] {
+    [
+        ("all", "Everything", &l.everything),
+        ("people", "People", &l.people),
+        ("ai", "AI", &l.ai),
+        ("other", "Other machines", &l.other_machines),
+        ("probe", "Probes and scanners", &l.probes),
+    ]
+}
+
+/// A [`chart::lines`] chart of `l`: everything underneath, people on top.
+fn line_chart(l: &Lines, o: &Overview, small: bool, aria: &str) -> String {
+    let named = named_lines(l);
+    let order = [0, 3, 2, 4, 1];
+    let lines: Vec<Line<'_>> = order
         .iter()
-        .map(|s| bucket_label(range, s * 1_000_000))
+        .filter_map(|&i| named.get(i))
+        .map(|(class, name, values)| Line {
+            class,
+            name,
+            values,
+        })
         .collect();
-    let axis: Vec<String> = o
-        .series
-        .starts
-        .iter()
-        .map(|s| axis_label(range, s * 1_000_000))
-        .collect();
-    let total_p: i64 = o.series.people.iter().sum();
-    let total_m: i64 = o.series.machines.iter().sum();
-    if total_p + total_m == 0 {
-        return card(
-            "People and machines over time",
-            "",
-            &empty(&format!("Nothing was fetched {}.", range.phrase())),
-        );
-    }
-    let chart = chart::stacked(
-        &[
-            Series {
-                class: "people",
-                name: "by people",
-                values: o.series.people.clone(),
-            },
-            Series {
-                class: "machine",
-                name: "by machines",
-                values: o.series.machines.clone(),
-            },
-        ],
-        &labels,
-        &axis,
-        "Pages and files fetched by people and by machines over time",
-    );
-    let legend = format!(
-        "<ul class=\"legend\"><li><i class=\"sw b-people\"></i>People <b>{}</b></li>\
-         <li><i class=\"sw b-machine\"></i>Machines <b>{}</b></li></ul>",
-        int(total_p),
-        int(total_m)
-    );
-    card(
-        "People and machines over time",
-        &format!(
-            "Pages and files fetched, {} per bar. Images, styles and scripts left out.",
-            match range {
-                Range::Day => "one hour".to_string(),
-                Range::Week => "six hours".to_string(),
-                _ => fmt::span(o.series.bucket_seconds * 1_000_000).replace("1 day", "one day"),
-            }
-        ),
-        &format!("{legend}{chart}"),
+    chart::lines(
+        &lines,
+        Buckets {
+            start: o.activity.starts.first().copied().unwrap_or(0),
+            seconds: o.activity.bucket_seconds,
+        },
+        small,
+        aria,
     )
 }
 
-fn site_cards(o: &Overview, range: Range) -> String {
-    if o.sites.is_empty() {
+/// The first chart: every request and silent connection over the range, four ways.
+pub fn activity_chart(o: &Overview, range: Range) -> String {
+    let l = &o.activity.lines;
+    let domain = o.domain.as_deref();
+    let no_site = o.site.as_deref() == Some(db::NO_SITE);
+    let title = match domain {
+        None => "All recorded activity".to_string(),
+        Some(_) if no_site => "Recorded activity that reached no site".to_string(),
+        Some(d) => format!("Recorded activity on {d}"),
+    };
+    let (what, rest) = match domain {
+        None => (
+            "Every request and every connection the servers recorded, across all sites".to_string(),
+            "",
+        ),
+        Some(_) if no_site => (
+            "Requests for names the server does not answer for".to_string(),
+            " Connections that never asked for anything count here too.",
+        ),
+        Some(d) => (
+            format!("Every request {} answered", esc(d)),
+            " Other sites are left out.",
+        ),
+    };
+    let sub = format!(
+        "{what}, including images, styles and scripts.{rest} One point is {}.",
+        range.point()
+    );
+    let mut h = format!(
+        "<section class=\"card lead\"><h1>{}</h1><p class=\"sub\">{sub}</p>",
+        esc(&title)
+    );
+    if l.total() == 0 {
+        h.push_str(&empty(&format!("Nothing was recorded {}.", range.phrase())));
+        h.push_str("</section>");
+        return h;
+    }
+    let named = named_lines(l);
+    let legend: Vec<(&str, &str, i64)> = named
+        .iter()
+        .map(|(c, n, v)| (*c, *n, v.iter().sum()))
+        .collect();
+    h.push_str(&chart::line_legend(&legend));
+    h.push_str(&line_chart(
+        l,
+        o,
+        false,
+        &format!("{title}, {}, as lines for everything, people, AI, other machines, and probes and scanners", range.phrase()),
+    ));
+    h.push_str(
+        "<details class=\"fold read\"><summary>Show the numbers</summary><div class=\"scroll\">\
+         <table class=\"t\"><tr><th>Starting</th>",
+    );
+    for (_, name, _) in &named {
+        let _ = write!(h, "<th class=\"n\">{name}</th>");
+    }
+    h.push_str("</tr>");
+    for (i, start) in o.activity.starts.iter().enumerate().rev() {
+        let _ = write!(h, "<tr><td>{}</td>", fmt::time_el(start * 1_000_000));
+        for (_, _, v) in &named {
+            let _ = write!(
+                h,
+                "<td class=\"n\">{}</td>",
+                int(v.get(i).copied().unwrap_or(0))
+            );
+        }
+        h.push_str("</tr>");
+    }
+    h.push_str("</table></div></details></section>");
+    h
+}
+
+/// One small chart per domain, busiest first, under the first chart.
+fn domain_grid(o: &Overview, range: Range) -> String {
+    if o.domains.is_empty() {
         return String::new();
     }
     let mut h = String::from(
-        "<section class=\"card\"><h2>Sites</h2><p class=\"sub\">People and the pages they read; the line shows pages read over time.</p><div class=\"sites\">",
+        "<section class=\"card\" id=\"domains\"><h2>By domain</h2><p class=\"sub\">The same lines for each \
+         domain, busiest first. Each chart has its own scale, marked on its left edge: compare the \
+         shapes, not the heights.</p><ul class=\"legend ll\">",
     );
-    for c in &o.sites {
+    for (class, name, _) in named_lines(&o.activity.lines) {
+        let _ = write!(h, "<li>{}{name}</li>", chart::line_key(class));
+    }
+    h.push_str("</ul><div class=\"doms\">");
+    for d in &o.domains {
         let _ = write!(
             h,
-            "<a class=\"site\" href=\"/sites/{}?range={}\"><div class=\"nm\">{}</div>\
-             <div class=\"st\"><span><b>{}</b> people</span><span><b>{}</b> pages</span><span class=\"faint\">{} machine</span></div>{}</a>",
-            url(&c.site),
+            "<article class=\"dom\"><div class=\"dh\"><a class=\"dn\" href=\"/sites/{}?range={}\">{}</a>\
+             <span class=\"dt\" title=\"Everything recorded {}\">{}</span></div>\
+             <div class=\"ds\">{} {} · {} {}</div>{}</article>",
+            url(&d.site),
             range.key(),
-            esc(&c.site),
-            int(c.people),
-            int(c.pages),
-            int(c.machine_fetches),
-            chart::sparkline(&c.trend, "people")
+            esc(&d.domain),
+            range.phrase(),
+            int(d.total),
+            int(d.people),
+            if d.people == 1 { "person" } else { "people" },
+            int(d.pages),
+            if d.pages == 1 { "page" } else { "pages" },
+            line_chart(
+                &d.lines,
+                o,
+                true,
+                &format!("Recorded activity for {} {}", d.domain, range.phrase())
+            )
         );
     }
     h.push_str("</div></section>");
@@ -1260,7 +1505,7 @@ fn entry_exit(o: &Overview, range: Range) -> String {
             })
             .collect()
     };
-    let e = format!("No visits {}.", range.phrase());
+    let e = format!("No activity {}.", range.phrase());
     let mut h = String::from("<div class=\"cols\">");
     h.push_str(&card(
         "Where visits began",
@@ -1298,7 +1543,8 @@ fn entry_exit(o: &Overview, range: Range) -> String {
     h
 }
 
-/// The overview or site page body.
+/// The overview or site page body: the range switch, the activity chart and the split by
+/// domain first, then the numbers and the rest.
 pub fn render(o: &Overview, range: Range, now: i64) -> String {
     let site_q = o
         .site
@@ -1306,11 +1552,24 @@ pub fn render(o: &Overview, range: Range, now: i64) -> String {
         .map(|s| format!("&amp;site={}", url(s)))
         .unwrap_or_default();
     let one = o.site.is_some();
-    let mut h = String::new();
-    let (title, base) = match &o.site {
-        Some(s) => (s.clone(), format!("/sites/{}", url(s))),
-        None => ("Overview".to_string(), "/".to_string()),
+    let base = match &o.site {
+        Some(s) => format!("/sites/{}", url(s)),
+        None => "/".to_string(),
     };
+    let mut h = format!(
+        "<div class=\"ranges\">{}</div>",
+        html::range_switch(&base, range)
+    );
+    h.push_str(&activity_chart(o, range));
+    if one {
+        let _ = write!(
+            h,
+            "<p class=\"more\"><a href=\"/?range={}#domains\">← All sites, side by side</a></p>",
+            range.key()
+        );
+    } else {
+        h.push_str(&domain_grid(o, range));
+    }
     let t = &o.totals;
     let sub =
         if t.people + t.pages + t.ai_user + t.ai_search + t.ai_train + t.previews + t.other == 0 {
@@ -1325,13 +1584,9 @@ pub fn render(o: &Overview, range: Range, now: i64) -> String {
                 range.phrase()
             )
         };
-    h.push_str(&html::head(&title, &esc(&sub), Some((&base, range))));
+    let _ = write!(h, "<p class=\"lede\">{}</p>", esc(&sub));
     h.push_str(&render_tiles(o, range, &site_q));
     h.push_str(&html::people_note());
-    h.push_str(&render_chart(o, range));
-    if !one {
-        h.push_str(&site_cards(o, range));
-    }
     h.push_str("<div class=\"cols\">");
     h.push_str(&top_pages(o, range, one));
     h.push_str(&sources(o, range, &site_q));
