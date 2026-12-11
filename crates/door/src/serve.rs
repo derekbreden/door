@@ -10,7 +10,8 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use door_acme::{Acme, Certs};
-use door_analysis::Analysis;
+use door_address::{Crawlers, Recent, VisitorKeys};
+use door_analysis::{Analysis, Locator};
 use door_net::{ConnHandle, FirstOutcome, Prefixed, Progress, Tap, read_first};
 use door_record::{Route, Tls};
 use door_sites::SyncedSite;
@@ -28,7 +29,9 @@ use tokio::sync::{mpsc, watch};
 use tokio_rustls::TlsAcceptor;
 use tower::ServiceExt;
 
-use crate::record::{Body, ConnCtx, CountBody, Pending, RecordBody, full, host_of, request_facts};
+use crate::record::{
+    Body, ConnCtx, CountBody, Pending, RecordBody, full, header_value, host_of, request_facts,
+};
 
 const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -65,6 +68,23 @@ pub struct App {
     pub acme: Option<Arc<Acme>>,
     pub analysis: Option<Arc<Analysis>>,
     pub tls: Arc<rustls::ServerConfig>,
+    /// Where an address is and whose network it is on.
+    pub locator: Arc<Locator>,
+    /// The day's key for visitor stand-ins.
+    pub keys: Arc<VisitorKeys>,
+    /// The address lists crawler operators publish.
+    pub crawlers: Arc<Crawlers>,
+    /// Full addresses of recent connections, kept on this machine only and for a short time.
+    pub recent: Recent,
+}
+
+impl App {
+    /// Writes the record of a connection that ended without a request.
+    fn record_connection(&self, ctx: &ConnCtx, outcome: &str, error: Option<String>, first: &[u8]) {
+        let visitor = self.keys.visitor(ctx.accepted_ts, "", ctx.peer.ip(), "");
+        self.spool
+            .push(&ctx.connection_record(outcome, error, first, visitor));
+    }
 }
 
 /// Accepts connections until `shutdown` flips. Each connection holds a clone of `alive`, so
@@ -123,18 +143,21 @@ async fn connection(
     let accepted_ts = door_record::now_micros();
     let _ = stream.set_nodelay(true);
     let local = stream.local_addr().unwrap_or(peer);
+    let peer = canonical(peer);
     let syn = door_net::kernel::saved_syn(&stream).and_then(|raw| door_wire::parse_syn(&raw));
     let handle = ConnHandle::new(&stream);
     let mut ctx = ConnCtx::new(
         app.node.clone(),
-        canonical(peer),
+        peer,
         canonical(local),
         accepted_ts,
         accepted_at,
         if tls { "https" } else { "http" },
+        app.locator.origin(peer.ip()),
         syn,
         handle,
     );
+    app.recent.note(accepted_ts, &ctx.id, peer.ip());
 
     if !tls {
         let (tapped, tap) = Tap::new(stream, HEAD_CAPTURE);
@@ -163,8 +186,7 @@ async fn connection(
         FirstOutcome::TimedOut => Some("hello_timeout"),
     };
     if let Some(outcome) = outcome {
-        app.spool
-            .push(&ctx.connection_record(outcome, None, &first.bytes));
+        app.record_connection(&ctx, outcome, None, &first.bytes);
         return;
     }
     let hello = door_wire::parse_client_hello(&first.bytes).ok();
@@ -188,7 +210,7 @@ async fn connection(
                 hello,
                 ..Tls::default()
             });
-            app.spool.push(&ctx.connection_record(outcome, error, &[]));
+            app.record_connection(&ctx, outcome, error, &[]);
             return;
         }
     };
@@ -257,7 +279,7 @@ where
             Ok(()) => ("closed_before_request", None),
             Err(error) => ("http_error", Some(error.to_string())),
         };
-        app.spool.push(&ctx.connection_record(outcome, error, &[]));
+        app.record_connection(&ctx, outcome, error, &[]);
     }
 }
 
@@ -278,6 +300,11 @@ async fn handle(app: Arc<App>, ctx: Arc<ConnCtx>, req: Request<Incoming>) -> Res
             .entry(STRICT_TRANSPORT_SECURITY)
             .or_insert(HeaderValue::from_static("max-age=31536000"));
     }
+    // The last uses of the full address for this request: what goes in the record is the
+    // stand-in and the verdict.
+    let user_agent = header_value(&facts.headers, "user-agent");
+    let visitor = app.keys.visitor(ts, &route.site, ctx.peer.ip(), user_agent);
+    let crawler = app.crawlers.check(user_agent, ctx.peer.ip());
     let pending = Pending {
         spool: app.spool.clone(),
         ctx,
@@ -287,6 +314,8 @@ async fn handle(app: Arc<App>, ctx: Arc<ConnCtx>, req: Request<Incoming>) -> Res
         req: facts,
         req_body,
         route,
+        visitor,
+        crawler,
     };
     RecordBody::wrap(response, pending)
 }

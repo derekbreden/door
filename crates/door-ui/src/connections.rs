@@ -44,7 +44,12 @@ fn spread(values: &mut [i64]) -> (i64, i64) {
     (pick(0.5), pick(0.9))
 }
 
-pub fn page(conn: &Connection, range: Range, ja4: Option<&str>, now: i64) -> Result<(String, String), DbError> {
+pub fn page(
+    conn: &Connection,
+    range: Range,
+    ja4: Option<&str>,
+    now: i64,
+) -> Result<(String, String), DbError> {
     let w = range.window(now, db::first_ts(conn)?);
     let p = params![w.start, w.end];
     let scope = "ts >= ?1 AND ts < ?2";
@@ -87,7 +92,9 @@ pub fn page(conn: &Connection, range: Range, ja4: Option<&str>, now: i64) -> Res
     )?;
     let http = rows(
         conn,
-        &format!("SELECT http_version, {CONN} FROM requests WHERE {scope} GROUP BY 1 ORDER BY 2 DESC"),
+        &format!(
+            "SELECT http_version, {CONN} FROM requests WHERE {scope} GROUP BY 1 ORDER BY 2 DESC"
+        ),
         p,
         |r| Ok((s(r, 0), z(r, 1))),
     )?;
@@ -140,7 +147,9 @@ pub fn page(conn: &Connection, range: Range, ja4: Option<&str>, now: i64) -> Res
     )?;
     let mut t = String::new();
     if os.is_empty() {
-        t.push_str(&empty("No first-packet readings in this time. They come from Linux servers only."));
+        t.push_str(&empty(
+            "No first-packet readings in this time. They come from Linux servers only.",
+        ));
     } else {
         let mismatches: i64 = os
             .iter()
@@ -154,7 +163,11 @@ pub fn page(conn: &Connection, range: Range, ja4: Option<&str>, now: i64) -> Res
             "<p class=\"small\">{} of {} connections came from software whose first packet looks like a different system than the one it claims{}.</p>",
             int(mismatches),
             int(os.iter().map(|x| x.2).sum()),
-            if mismatches > 0 { " — often a scraper pretending to be a browser, sometimes a VPN or proxy" } else { "" }
+            if mismatches > 0 {
+                " — often a scraper pretending to be a browser, sometimes a VPN or proxy"
+            } else {
+                ""
+            }
         );
         t.push_str("<div class=\"scroll\"><table class=\"t\"><tr><th>Claims</th><th>First packet looks like</th><th class=\"n\">Connections</th></tr>");
         for (claimed, guessed, c, _) in &os {
@@ -166,9 +179,16 @@ pub fn page(conn: &Connection, range: Range, ja4: Option<&str>, now: i64) -> Res
                 t,
                 "<tr{}><td>{}</td><td>{}{}</td><td class=\"n\">{}</td></tr>",
                 if mismatch { " class=\"hi\"" } else { "" },
-                claimed.as_deref().map(esc).unwrap_or_else(|| "<span class=\"muted\">nothing</span>".into()),
+                claimed
+                    .as_deref()
+                    .map(esc)
+                    .unwrap_or_else(|| "<span class=\"muted\">nothing</span>".into()),
                 esc(guessed.as_deref().unwrap_or("")),
-                if mismatch { " <span class=\"warn\">≠</span>" } else { "" },
+                if mismatch {
+                    " <span class=\"warn\">≠</span>"
+                } else {
+                    ""
+                },
                 int(*c)
             );
         }
@@ -192,7 +212,14 @@ pub fn page(conn: &Connection, range: Range, ja4: Option<&str>, now: i64) -> Res
                  WHERE {scope} AND {col} IS NOT NULL AND (?3 IS NULL OR {col} = ?3) GROUP BY 1, 2, 3"
             ),
             params![w.start, w.end, filter],
-            |r| Ok((s(r, 0).unwrap_or_default(), s(r, 1).unwrap_or_default(), s(r, 2), z(r, 3))),
+            |r| {
+                Ok((
+                    s(r, 0).unwrap_or_default(),
+                    s(r, 1).unwrap_or_default(),
+                    s(r, 2),
+                    z(r, 3),
+                ))
+            },
         )? {
             let e = by.entry(k).or_default();
             e.0 += c;
@@ -204,7 +231,11 @@ pub fn page(conn: &Connection, range: Range, ja4: Option<&str>, now: i64) -> Res
             .map(|(k, (total, who, classes))| {
                 let mut who: Vec<(String, i64)> = who.into_iter().collect();
                 who.sort_by_key(|x| std::cmp::Reverse(x.1));
-                let main = classes.into_iter().max_by_key(|x| x.1).map(|x| x.0).filter(|c| !c.is_empty());
+                let main = classes
+                    .into_iter()
+                    .max_by_key(|x| x.1)
+                    .map(|x| x.0)
+                    .filter(|c| !c.is_empty());
                 (k, total, who, main)
             })
             .collect();
@@ -221,7 +252,11 @@ pub fn page(conn: &Connection, range: Range, ja4: Option<&str>, now: i64) -> Res
                     .take(5)
                     .map(|(n, c)| format!("{} <span class=\"faint\">{}</span>", esc(n), int(*c)))
                     .collect();
-                let more = if who.len() > 5 { format!(" and {} more", who.len() - 5) } else { String::new() };
+                let more = if who.len() > 5 {
+                    format!(" and {} more", who.len() - 5)
+                } else {
+                    String::new()
+                };
                 let mut it = Item::new(format!("<span class=\"mono\">{}</span>", esc(k)), *total)
                     .title(k)
                     .extra(format!(
@@ -234,15 +269,25 @@ pub fn page(conn: &Connection, range: Range, ja4: Option<&str>, now: i64) -> Res
                         names.join(", ")
                     ));
                 if link {
-                    it = it.href(format!("/connections?range={}&amp;ja4={}", range.key(), url(k)));
+                    it = it.href(format!(
+                        "/connections?range={}&amp;ja4={}",
+                        range.key(),
+                        url(k)
+                    ));
                 }
                 it
             })
             .collect();
-        bars(&items, "people", &format!("No fingerprints {}.", range.phrase()))
+        bars(
+            &items,
+            "people",
+            &format!("No fingerprints {}.", range.phrase()),
+        )
     };
     let ja4s = fp("ja4", ja4)?;
-    let mut sub = String::from("JA4 summarises the TLS hello: the same software produces the same fingerprint, whatever it calls itself. Counted in connections.");
+    let mut sub = String::from(
+        "JA4 summarises the TLS hello: the same software produces the same fingerprint, whatever it calls itself. Counted in connections.",
+    );
     if let Some(j) = ja4 {
         let _ = write!(
             sub,
@@ -252,7 +297,11 @@ pub fn page(conn: &Connection, range: Range, ja4: Option<&str>, now: i64) -> Res
         );
     }
     h.push_str("<div class=\"cols\">");
-    h.push_str(&card("TLS fingerprints", &sub, &render_fp(&ja4s, ja4.is_none())));
+    h.push_str(&card(
+        "TLS fingerprints",
+        &sub,
+        &render_fp(&ja4s, ja4.is_none()),
+    ));
     let h2 = fp("h2_fingerprint", None)?;
     h.push_str(&card(
         "HTTP/2 fingerprints",
@@ -309,7 +358,7 @@ pub fn page(conn: &Connection, range: Range, ja4: Option<&str>, now: i64) -> Res
     // Connections that never asked for anything.
     let outcomes = rows(
         conn,
-        "SELECT outcome, COUNT(*), COUNT(DISTINCT ip) FROM connections WHERE ts >= ?1 AND ts < ?2 GROUP BY 1 ORDER BY 2 DESC",
+        "SELECT outcome, COUNT(*), COUNT(DISTINCT net) FROM connections WHERE ts >= ?1 AND ts < ?2 GROUP BY 1 ORDER BY 2 DESC",
         p,
         |r| Ok((s(r, 0), z(r, 1), z(r, 2))),
     )?;
@@ -321,19 +370,40 @@ pub fn page(conn: &Connection, range: Range, ja4: Option<&str>, now: i64) -> Res
     )?;
     let recent = rows(
         conn,
-        "SELECT id, ts, ip, country, as_org, outcome, sni, bytes_in FROM connections WHERE ts >= ?1 AND ts < ?2 ORDER BY ts DESC LIMIT 15",
+        "SELECT id, ts, net, country, as_org, outcome, sni, bytes_in FROM connections WHERE ts >= ?1 AND ts < ?2 ORDER BY ts DESC LIMIT 15",
         p,
-        |r| Ok((s(r, 0).unwrap_or_default(), z(r, 1), s(r, 2), s(r, 3), s(r, 4), s(r, 5), s(r, 6), z(r, 7))),
+        |r| {
+            Ok((
+                s(r, 0).unwrap_or_default(),
+                z(r, 1),
+                s(r, 2),
+                s(r, 3),
+                s(r, 4),
+                s(r, 5),
+                s(r, 6),
+                z(r, 7),
+            ))
+        },
     )?;
     let mut sc = String::new();
     if outcomes.is_empty() {
-        sc.push_str(&empty(&format!("Every connection asked for something {}.", range.phrase())));
+        sc.push_str(&empty(&format!(
+            "Every connection asked for something {}.",
+            range.phrase()
+        )));
     } else {
         let items: Vec<Item> = outcomes
             .iter()
-            .map(|(o, c, ips)| {
-                Item::new(esc(outcome_label(o.as_deref().unwrap_or("unknown"))), *c)
-                    .extra(format!("{} {}", int(*ips), if *ips == 1 { "address" } else { "addresses" }))
+            .map(|(o, c, blocks)| {
+                Item::new(esc(outcome_label(o.as_deref().unwrap_or("unknown"))), *c).extra(format!(
+                    "{} {}",
+                    int(*blocks),
+                    if *blocks == 1 {
+                        "address block"
+                    } else {
+                        "address blocks"
+                    }
+                ))
             })
             .collect();
         sc.push_str(&bars(&items, "machine", ""));
@@ -351,7 +421,7 @@ pub fn page(conn: &Connection, range: Range, ja4: Option<&str>, now: i64) -> Res
             .collect();
         sc.push_str(&bars(&items, "machine", ""));
         sc.push_str("<details class=\"fold\"><summary><span>Latest ones</span></summary><ul class=\"feed\">");
-        for (id, ts, ip, c, org, o, sni, bytes) in &recent {
+        for (id, ts, block, c, org, o, sni, bytes) in &recent {
             let _ = write!(
                 sc,
                 "<li><div class=\"when\">{}</div><div class=\"what\"><div class=\"p\"><a href=\"/records/{}\">{}</a></div><div class=\"who\">{} {} · <span class=\"mono\">{}</span>{}</div></div></li>",
@@ -360,7 +430,7 @@ pub fn page(conn: &Connection, range: Range, ja4: Option<&str>, now: i64) -> Res
                 esc(outcome_label(o.as_deref().unwrap_or("unknown"))),
                 c.as_deref().map(fmt::flag).unwrap_or_default(),
                 esc(org.as_deref().unwrap_or("unknown network")),
-                esc(ip.as_deref().unwrap_or("?")),
+                esc(block.as_deref().unwrap_or("?")),
                 {
                     let mut extra = String::new();
                     if let Some(s) = sni {
@@ -376,7 +446,11 @@ pub fn page(conn: &Connection, range: Range, ja4: Option<&str>, now: i64) -> Res
         sc.push_str("</ul></details>");
     }
     h.push_str("<div class=\"cols\">");
-    h.push_str(&card("Round trip by country", "How long a packet takes to get there and back.", &rt));
+    h.push_str(&card(
+        "Round trip by country",
+        "How long a packet takes to get there and back.",
+        &rt,
+    ));
     h.push_str(&card(
         "Connections that never asked for anything",
         "Port scanners, broken clients and handshakes that went nowhere.",

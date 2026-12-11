@@ -10,7 +10,10 @@ use std::time::Instant;
 
 use bytes::Bytes;
 use door_net::{ConnHandle, TapState};
-use door_record::{Conn, ConnEnd, H2, Kind, Record, Req, Resp, Route, SCHEMA_VERSION, Syn, Tls};
+use door_record::address::{FORWARDING_HEADERS, shorten_in_text};
+use door_record::{
+    Conn, ConnEnd, Crawler, H2, Kind, Origin, Record, Req, Resp, Route, SCHEMA_VERSION, Syn, Tls,
+};
 use door_spool::Spool;
 use http::{HeaderMap, Request, Response, Version};
 use http_body::{Body as HttpBody, Frame, SizeHint};
@@ -31,7 +34,38 @@ const SECRET_RESPONSE_HEADERS: [&str; 1] = ["set-cookie"];
 /// Paths whose query strings carry sign-in codes.
 const SECRET_QUERY_PREFIX: &str = "/-/auth/";
 
+/// The first bytes of the binary PROXY protocol, which is followed by the address of the
+/// client a load balancer is forwarding for.
+const PROXY_V2: &[u8] = b"\r\n\r\n\0\r\nQUIT\n";
+/// How much of a version 2 PROXY header comes before its addresses.
+const PROXY_V2_BEFORE_ADDRESSES: usize = 16;
+/// How many of a non-TLS client's first bytes a record keeps.
+const FIRST_BYTES_KEPT: usize = 64;
+
+/// What a record keeps of the first bytes a non-TLS client sent, hex encoded. Those bytes
+/// can name another client's address (a PROXY header, a forwarding header in a plain HTTP
+/// request sent to the TLS port), and a record never holds one.
+pub(crate) fn kept_first_bytes(first: &[u8]) -> String {
+    let kept = first
+        .get(..first.len().min(FIRST_BYTES_KEPT))
+        .unwrap_or(first);
+    if kept.starts_with(PROXY_V2) {
+        let head = kept
+            .get(..kept.len().min(PROXY_V2_BEFORE_ADDRESSES))
+            .unwrap_or(kept);
+        return hex::encode(head);
+    }
+    match std::str::from_utf8(kept) {
+        Ok(text) => hex::encode(shorten_in_text(text)),
+        Err(_) => hex::encode(kept),
+    }
+}
+
 /// Everything known about one connection, shared by the records of all its requests.
+///
+/// `peer` is the client's full address. It is used while the connection is open (location,
+/// crawler lists, the visitor stand-in, the machine's short list of recent addresses) and
+/// is never put in a record: records get [`ConnCtx::conn`], which holds only its block.
 pub struct ConnCtx {
     pub id: String,
     pub node: Arc<str>,
@@ -40,6 +74,8 @@ pub struct ConnCtx {
     pub accepted_ts: i64,
     pub accepted_at: Instant,
     pub scheme: &'static str,
+    /// Where the address is and whose network it is on, looked up when the connection arrived.
+    pub origin: Option<Origin>,
     pub syn: Option<Syn>,
     pub tls: Option<Tls>,
     pub tap: Option<Arc<TapState>>,
@@ -57,6 +93,7 @@ impl ConnCtx {
         accepted_ts: i64,
         accepted_at: Instant,
         scheme: &'static str,
+        origin: Option<Origin>,
         syn: Option<Syn>,
         handle: ConnHandle,
     ) -> ConnCtx {
@@ -68,6 +105,7 @@ impl ConnCtx {
             accepted_ts,
             accepted_at,
             scheme,
+            origin,
             syn,
             tls: None,
             tap: None,
@@ -80,7 +118,8 @@ impl ConnCtx {
     pub fn conn(&self, seq: u32) -> Conn {
         Conn {
             id: self.id.clone(),
-            ip: self.peer.ip().to_string(),
+            net: door_record::net_of(self.peer.ip()),
+            v1_ip: None,
             port: self.peer.port(),
             local_ip: self.local.ip().to_string(),
             local_port: self.local.port(),
@@ -100,14 +139,21 @@ impl ConnCtx {
             .clone()
     }
 
-    /// The record for a connection that ended without a single request.
-    pub fn connection_record(&self, outcome: &str, error: Option<String>, first: &[u8]) -> Record {
+    /// The record for a connection that ended without a single request. `visitor` is the
+    /// connection's stand-in, made by the caller from the full address.
+    pub fn connection_record(
+        &self,
+        outcome: &str,
+        error: Option<String>,
+        first: &[u8],
+        visitor: String,
+    ) -> Record {
         let bytes_in = match &self.tap {
             Some(tap) => tap.bytes_read().max(first.len() as u64),
             None => first.len() as u64,
         };
         let first_bytes = if matches!(outcome, "not_tls") && !first.is_empty() {
-            Some(hex::encode(&first[..first.len().min(64)]))
+            Some(kept_first_bytes(first))
         } else {
             None
         };
@@ -118,6 +164,9 @@ impl ConnCtx {
             node: self.node.to_string(),
             ts: self.accepted_ts,
             conn: self.conn(0),
+            visitor: Some(visitor),
+            origin: self.origin.clone(),
+            crawler: None,
             syn: self.syn.clone(),
             tls: self.tls.clone(),
             h2: None,
@@ -136,6 +185,8 @@ impl ConnCtx {
     }
 }
 
+/// Headers as a record keeps them: credentials replaced by their length, and the addresses
+/// a proxy wrote into a forwarding header replaced by their blocks.
 fn header_pairs(headers: &HeaderMap, secret: &[&str]) -> Vec<(String, String)> {
     headers
         .iter()
@@ -144,11 +195,24 @@ fn header_pairs(headers: &HeaderMap, secret: &[&str]) -> Vec<(String, String)> {
             let value = if secret.contains(&name.as_str()) {
                 format!("[redacted {} bytes]", value.len())
             } else {
-                String::from_utf8_lossy(value.as_bytes()).into_owned()
+                let text = String::from_utf8_lossy(value.as_bytes());
+                if FORWARDING_HEADERS.contains(&name.as_str()) {
+                    shorten_in_text(&text)
+                } else {
+                    text.into_owned()
+                }
             };
             (name, value)
         })
         .collect()
+}
+
+/// The first value of a header in recorded pairs, or the empty string.
+pub fn header_value<'a>(pairs: &'a [(String, String)], name: &str) -> &'a str {
+    pairs
+        .iter()
+        .find(|(k, _)| k == name)
+        .map_or("", |(_, v)| v.as_str())
 }
 
 /// The request as it will be recorded. The body size is filled in when the answer is done.
@@ -268,6 +332,10 @@ pub struct Pending {
     pub req: Req,
     pub req_body: Arc<AtomicU64>,
     pub route: Route,
+    /// The visitor's stand-in for the day, made from the full address when the request arrived.
+    pub visitor: String,
+    /// Set when the user agent named a crawler whose operator publishes its addresses.
+    pub crawler: Option<Crawler>,
 }
 
 /// A response body that writes the request's record when the body ends or is dropped.
@@ -339,6 +407,9 @@ impl RecordBody {
             node: ctx.node.to_string(),
             ts: pending.ts,
             conn: ctx.conn(pending.seq),
+            visitor: Some(pending.visitor),
+            origin: ctx.origin.clone(),
+            crawler: pending.crawler,
             syn: ctx.syn.clone(),
             tls: ctx.tls.clone(),
             h2: if req.version == "HTTP/2" {
@@ -439,6 +510,58 @@ mod tests {
                 .contains(&("user-agent".to_string(), "test".to_string()))
         );
         assert_eq!(facts.authority, "example.com");
+    }
+
+    #[test]
+    fn a_forwarded_address_is_recorded_as_its_block() {
+        let req = Request::builder()
+            .uri("/")
+            .header("host", "example.com")
+            .header("x-forwarded-for", "198.51.100.77, 10.1.2.3")
+            .header("forwarded", "for=\"[2001:db8:cafe::17]:4711\"")
+            .header("user-agent", "Mozilla/5.0 Chrome/131.0.0.0")
+            .body(())
+            .unwrap();
+        let facts = request_facts(&req, "https");
+        assert_eq!(
+            header_value(&facts.headers, "x-forwarded-for"),
+            "198.51.100.0/24, 10.1.2.0/24"
+        );
+        assert_eq!(
+            header_value(&facts.headers, "forwarded"),
+            "for=\"[2001:db8:ca00::/40]:4711\""
+        );
+        // Only forwarding headers are rewritten: a version number stays a version number.
+        assert_eq!(
+            header_value(&facts.headers, "user-agent"),
+            "Mozilla/5.0 Chrome/131.0.0.0"
+        );
+        assert_eq!(header_value(&facts.headers, "absent"), "");
+    }
+
+    #[test]
+    fn first_bytes_never_carry_a_forwarded_address() {
+        let text = |hex_text: String| String::from_utf8(hex::decode(hex_text).unwrap()).unwrap();
+        assert_eq!(
+            text(kept_first_bytes(
+                b"PROXY TCP4 198.51.100.22 203.0.113.7 35646 80\r\n"
+            )),
+            "PROXY TCP4 198.51.100.0/24 203.0.113.0/24 35646 80\r\n"
+        );
+        assert_eq!(
+            text(kept_first_bytes(b"GET / HTTP/1.1\r\nHost: example.com\r\n")),
+            "GET / HTTP/1.1\r\nHost: example.com\r\n"
+        );
+
+        let mut v2 = PROXY_V2.to_vec();
+        v2.extend_from_slice(&[
+            0x21, 0x11, 0, 12, 198, 51, 100, 22, 203, 0, 113, 7, 0x8b, 0x3e, 0, 80,
+        ]);
+        assert_eq!(kept_first_bytes(&v2), hex::encode(&v2[..16]));
+
+        // Anything else is kept as sent, up to 64 bytes.
+        let binary: Vec<u8> = (0..200u8).map(|b| b.wrapping_mul(7) | 0x80).collect();
+        assert_eq!(kept_first_bytes(&binary), hex::encode(&binary[..64]));
     }
 
     #[test]

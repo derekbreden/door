@@ -7,7 +7,10 @@
 use std::io::Read;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
+use std::sync::{PoisonError, RwLock};
 use std::time::{Duration, SystemTime};
+
+use door_record::Origin;
 
 use maxminddb::{PathElement, Reader};
 
@@ -40,15 +43,109 @@ pub struct GeoInfo {
     pub network_kind: &'static str,
 }
 
+impl GeoInfo {
+    /// The answer for a record already carrying an [`Origin`], with its network kind worked out.
+    pub(crate) fn from_origin(origin: &Origin) -> GeoInfo {
+        GeoInfo {
+            country: origin.country.clone(),
+            region: origin.region.clone(),
+            city: origin.city.clone(),
+            lat: origin.lat,
+            lon: origin.lon,
+            timezone: origin.timezone.clone(),
+            continent: origin.continent.clone(),
+            asn: origin.asn,
+            as_org: origin.as_org.clone(),
+            network_kind: network_kind(origin.asn, origin.as_org.as_deref()),
+        }
+    }
+
+    fn into_origin(self) -> Option<Origin> {
+        let origin = Origin {
+            country: self.country,
+            region: self.region,
+            city: self.city,
+            lat: self.lat,
+            lon: self.lon,
+            timezone: self.timezone,
+            continent: self.continent,
+            asn: self.asn,
+            as_org: self.as_org,
+        };
+        (!origin.is_empty()).then_some(origin)
+    }
+}
+
+/// Location lookups shared by the server, which asks while a connection is open, and by
+/// ingest, which asks for records that arrived without an answer. The files are over 100 MB
+/// in memory, so there is one copy behind a lock.
+pub struct Locator {
+    geo: RwLock<Geo>,
+}
+
+impl Locator {
+    /// Reads the two files in `dir` if they are there.
+    pub fn open(dir: &Path) -> Locator {
+        Locator {
+            geo: RwLock::new(Geo::open_dir(dir)),
+        }
+    }
+
+    /// Reopens the files when they appeared or were replaced since the last look. The files are
+    /// read without holding the lock, so lookups go on meanwhile.
+    pub fn refresh(&self) {
+        let dir = {
+            let geo = self.geo.read().unwrap_or_else(PoisonError::into_inner);
+            match &*geo {
+                Geo::Files(files) if files.stamps != GeoFiles::stamps_in(&files.dir) => {
+                    files.dir.clone()
+                }
+                _ => return,
+            }
+        };
+        let fresh = Geo::open_dir(&dir);
+        *self.geo.write().unwrap_or_else(PoisonError::into_inner) = fresh;
+    }
+
+    /// What is known about where `addr` is and whose network it is on; `None` when nothing is.
+    pub fn origin(&self, addr: IpAddr) -> Option<Origin> {
+        self.lookup(addr).into_origin()
+    }
+
+    /// A fixed table of (address prefix as text, answer), for fixtures and tests. An address
+    /// gets the answer of the first row whose prefix its text starts with.
+    pub fn from_table(rows: Vec<(String, GeoInfo)>) -> Locator {
+        Locator {
+            geo: RwLock::new(Geo::Table(rows)),
+        }
+    }
+
+    pub(crate) fn lookup(&self, addr: IpAddr) -> GeoInfo {
+        self.geo
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .lookup(addr)
+    }
+}
+
+impl std::fmt::Debug for Locator {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let geo = self.geo.read().unwrap_or_else(PoisonError::into_inner);
+        let what = match &*geo {
+            Geo::Files(files) => format!("files in {}", files.dir.display()),
+            Geo::Table(rows) => format!("table of {}", rows.len()),
+        };
+        f.debug_struct("Locator").field("geo", &what).finish()
+    }
+}
+
 /// Where lookups come from.
-pub(crate) enum Geo {
-    None,
+enum Geo {
     Files(Box<GeoFiles>),
-    /// A fixed table of (address prefix, answer) used by the fixtures.
     Table(Vec<(String, GeoInfo)>),
 }
 
-pub(crate) struct GeoFiles {
+struct GeoFiles {
     dir: PathBuf,
     city: Option<Reader<Vec<u8>>>,
     asn: Option<Reader<Vec<u8>>>,
@@ -73,47 +170,27 @@ fn open(path: &Path) -> Option<Reader<Vec<u8>>> {
 }
 
 impl Geo {
-    pub(crate) fn open_dir(dir: Option<&Path>) -> Geo {
-        match dir {
-            None => Geo::None,
-            Some(dir) => {
-                let mut files = GeoFiles {
-                    dir: dir.to_path_buf(),
-                    city: None,
-                    asn: None,
-                    stamps: (None, None),
-                };
-                files.reload();
-                Geo::Files(Box::new(files))
-            }
-        }
+    fn open_dir(dir: &Path) -> Geo {
+        let city_path = dir.join(CITY_FILE);
+        let asn_path = dir.join(ASN_FILE);
+        Geo::Files(Box::new(GeoFiles {
+            dir: dir.to_path_buf(),
+            stamps: GeoFiles::stamps_in(dir),
+            city: open(&city_path),
+            asn: open(&asn_path),
+        }))
     }
 
-    /// Reopens the files when they appeared or were replaced since the last look.
-    pub(crate) fn refresh(&mut self) {
-        if let Geo::Files(files) = self {
-            let stamps = (
-                mtime(&files.dir.join(CITY_FILE)),
-                mtime(&files.dir.join(ASN_FILE)),
-            );
-            if stamps != files.stamps {
-                files.reload();
-            }
-        }
-    }
-
-    pub(crate) fn lookup(&self, ip: &str) -> GeoInfo {
+    fn lookup(&self, addr: IpAddr) -> GeoInfo {
         let mut info = match self {
-            Geo::None => GeoInfo::default(),
-            Geo::Files(files) => match ip.trim().parse::<IpAddr>() {
-                Ok(addr) => files.lookup(addr),
-                Err(_) => GeoInfo::default(),
-            },
-            Geo::Table(rows) => rows
-                .iter()
-                .find(|(prefix, _)| ip.starts_with(prefix.as_str()))
-                .map(|(_, info)| info.clone())
-                .unwrap_or_default(),
+            Geo::Files(files) => files.lookup(addr),
+            Geo::Table(rows) => {
+                let text = addr.to_string();
+                rows.iter()
+                    .find(|(prefix, _)| text.starts_with(prefix.as_str()))
+                    .map(|(_, info)| info.clone())
+                    .unwrap_or_default()
+            }
         };
         info.network_kind = network_kind(info.asn, info.as_org.as_deref());
         info
@@ -121,12 +198,8 @@ impl Geo {
 }
 
 impl GeoFiles {
-    fn reload(&mut self) {
-        let city_path = self.dir.join(CITY_FILE);
-        let asn_path = self.dir.join(ASN_FILE);
-        self.stamps = (mtime(&city_path), mtime(&asn_path));
-        self.city = open(&city_path);
-        self.asn = open(&asn_path);
+    fn stamps_in(dir: &Path) -> (Option<SystemTime>, Option<SystemTime>) {
+        (mtime(&dir.join(CITY_FILE)), mtime(&dir.join(ASN_FILE)))
     }
 
     fn lookup(&self, addr: IpAddr) -> GeoInfo {
@@ -665,15 +738,18 @@ fn has_mmdb_marker(path: &Path) -> Result<bool, AnalysisError> {
 mod tests {
     use super::*;
 
+    fn addr(text: &str) -> IpAddr {
+        text.parse().unwrap()
+    }
+
     #[test]
-    fn missing_files_and_bad_addresses_give_nothing() {
+    fn missing_files_give_nothing() {
         let dir = tempfile::tempdir().unwrap();
-        let geo = Geo::open_dir(Some(dir.path()));
-        let info = geo.lookup("8.8.8.8");
+        let locator = Locator::open(dir.path());
+        let info = locator.lookup(addr("8.8.8.8"));
         assert_eq!(info.country, None);
         assert_eq!(info.network_kind, "unknown");
-        assert_eq!(geo.lookup("not an address").country, None);
-        assert_eq!(Geo::open_dir(None).lookup("::1").asn, None);
+        assert_eq!(locator.origin(addr("::1")), None);
     }
 
     #[test]
@@ -681,14 +757,51 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join(CITY_FILE), b"not a database").unwrap();
         std::fs::write(dir.path().join(ASN_FILE), b"").unwrap();
-        let mut geo = Geo::open_dir(Some(dir.path()));
-        geo.refresh();
+        let locator = Locator::open(dir.path());
+        locator.refresh();
         assert_eq!(
-            geo.lookup("1.1.1.1"),
+            locator.lookup(addr("1.1.1.1")),
             GeoInfo {
                 network_kind: "unknown",
                 ..GeoInfo::default()
             }
+        );
+    }
+
+    #[test]
+    fn files_that_appear_later_are_picked_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let locator = Locator::open(dir.path());
+        let before = format!("{locator:?}");
+        std::fs::write(dir.path().join(CITY_FILE), b"still not a database").unwrap();
+        locator.refresh();
+        assert_eq!(format!("{locator:?}"), before);
+        let Geo::Files(files) = &*locator.geo.read().unwrap() else {
+            panic!("files");
+        };
+        assert!(files.stamps.0.is_some());
+    }
+
+    #[test]
+    fn a_table_answers_by_prefix_with_a_network_kind() {
+        let locator = Locator::from_table(vec![(
+            "66.249.".into(),
+            GeoInfo {
+                country: Some("US".into()),
+                asn: Some(15169),
+                as_org: Some("Google LLC".into()),
+                ..GeoInfo::default()
+            },
+        )]);
+        let origin = locator.origin(addr("66.249.66.1")).unwrap();
+        assert_eq!(origin.country.as_deref(), Some("US"));
+        assert_eq!(origin.asn, Some(15169));
+        assert_eq!(locator.lookup(addr("66.249.66.1")).network_kind, "hosting");
+        assert_eq!(locator.origin(addr("1.1.1.1")), None);
+        assert_eq!(
+            GeoInfo::from_origin(&origin).network_kind,
+            "hosting",
+            "an answer carried by a record gets the same network kind"
         );
     }
 
@@ -698,12 +811,12 @@ mod tests {
         let Some(dir) = std::env::var_os("DOOR_GEO_DIR") else {
             return;
         };
-        let geo = Geo::open_dir(Some(Path::new(&dir)));
-        let info = geo.lookup("8.8.8.8");
+        let locator = Locator::open(Path::new(&dir));
+        let info = locator.lookup(addr("8.8.8.8"));
         assert_eq!(info.country.as_deref(), Some("US"));
         assert_eq!(info.asn, Some(15169));
         assert_eq!(info.network_kind, "hosting");
-        let info = geo.lookup("81.2.69.160");
+        let info = locator.lookup(addr("81.2.69.160"));
         assert_eq!(info.country.as_deref(), Some("GB"));
         assert!(info.lat.is_some() && info.city.is_some());
     }

@@ -14,6 +14,9 @@ const TCP_FLAG_CWR: u8 = 0x80;
 /// destination-options headers) and the TCP header with its options that follows it.
 ///
 /// `None` when the bytes are not a TCP SYN or are cut short.
+///
+/// The packet's source is the client's address, so the copy kept in [`Syn::raw`] has the
+/// host part of that address blanked, the same cut a record's `conn.net` uses.
 pub fn parse_syn(headers: &[u8]) -> Option<Syn> {
     let version = headers.first()? >> 4;
     let (ttl, df, tcp) = match version {
@@ -32,13 +35,15 @@ pub fn parse_syn(headers: &[u8]) -> Option<Syn> {
     }
     let options = tcp.get(20..data_offset)?;
 
+    let mut raw = hex::encode(headers);
+    door_record::address::mask_packet_source_hex(&mut raw);
     let mut syn = Syn {
         ip_version: version,
         ttl,
         df,
         ecn: flags & (TCP_FLAG_ECE | TCP_FLAG_CWR) == TCP_FLAG_ECE | TCP_FLAG_CWR,
         window,
-        raw: hex::encode(headers),
+        raw,
         ..Syn::default()
     };
     read_options(&mut syn, options);
@@ -245,8 +250,31 @@ mod tests {
         assert!(syn.sack);
         assert!(syn.timestamps);
         assert_eq!(syn.options, "mss,sok,ts,nop,ws");
-        assert_eq!(syn.raw, hex::encode(&raw));
         assert_eq!(guess_os(&syn), Some("Linux or Android"));
+    }
+
+    #[test]
+    fn the_kept_packet_does_not_hold_the_clients_address() {
+        let mut v4 = ipv4(57, true, &[], &tcp(64240, 0x02, LINUX));
+        v4[12..16].copy_from_slice(&[203, 0, 113, 9]);
+        let kept = parse_syn(&v4).unwrap().raw;
+        assert!(!kept.contains("cb007109"));
+        assert!(kept.contains("cb007100"));
+        // Everything but the last part of the source address is as it arrived.
+        let mut expected = v4.clone();
+        expected[15] = 0;
+        assert_eq!(kept, hex::encode(&expected));
+
+        let mut v6 = ipv6(64, None, &tcp(65535, 0x02, MACOS));
+        let source = [
+            0x20, 0x01, 0x0d, 0xb8, 0xab, 0xcd, 0, 0x12, 0, 1, 0, 2, 0, 3, 0, 4,
+        ];
+        v6[8..24].copy_from_slice(&source);
+        let kept = parse_syn(&v6).unwrap().raw;
+        let mut expected = v6.clone();
+        expected[13..24].fill(0);
+        assert_eq!(kept, hex::encode(&expected));
+        assert!(!kept.contains("abcd0012"));
     }
 
     #[test]

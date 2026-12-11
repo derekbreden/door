@@ -29,7 +29,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         None => {
             let dir = tempfile::tempdir()?;
             let p = dir.path().join("fixture.sqlite3");
-            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_micros() as i64;
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)?
+                .as_micros() as i64;
             let s = door_ui::fixture::build(&p, now)?;
             println!(
                 "fixture: {} requests, {} visits, {} connections without a request",

@@ -10,14 +10,23 @@ use crate::db::{self, DbError, Range, rows, s, z};
 use crate::fmt::{self, esc, int, url};
 use crate::html::{self, card, empty};
 
-/// (agent_class, agent_name).
-type AgentKey = (Option<String>, Option<String>);
+/// (agent_class, agent_name, crawler_verdict, crawler_operator). A crawler's name used from its
+/// operator's addresses and the same name used from elsewhere are different rows.
+type AgentKey = (
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+);
 
 struct Agent {
     class: Option<String>,
     name: Option<String>,
+    verdict: Option<String>,
+    operator: Option<String>,
     fetches: i64,
-    addresses: i64,
+    /// Distinct address blocks it came from.
+    blocks: i64,
     sites: i64,
     last: i64,
     first: i64,
@@ -73,7 +82,7 @@ const SECTIONS: [(&str, &str, &str, &[&str]); 8] = [
     (
         "probe",
         "Probes",
-        "Automated scanners trying known weak spots such as login pages and leaked config files. They never find anything on a static site, but they are counted here.",
+        "Automated scanners trying known weak spots such as login pages and leaked config files, and anything using a crawler's name from addresses its operator does not list. They never find anything on a static site, but they are counted here.",
         &["probe"],
     ),
 ];
@@ -82,42 +91,57 @@ pub fn page(conn: &Connection, range: Range, now: i64) -> Result<(String, String
     let w = range.window(now, db::first_ts(conn)?);
     let mut agents = rows(
         conn,
-        "SELECT agent_class, agent_name, COUNT(*), COUNT(DISTINCT ip), COUNT(DISTINCT site), MAX(ts), MIN(ts), \
-         SUM(kind = 'page'), SUM(status >= 400) FROM requests \
+        "SELECT agent_class, agent_name, crawler_verdict, crawler_operator, COUNT(*), COUNT(DISTINCT net), \
+         COUNT(DISTINCT site), MAX(ts), MIN(ts), SUM(kind = 'page'), SUM(status >= 400) FROM requests \
          WHERE ts >= ?1 AND ts < ?2 AND (agent_class IS NULL OR agent_class != 'human') \
-         GROUP BY 1, 2 ORDER BY 3 DESC",
+         GROUP BY 1, 2, 3, 4 ORDER BY 5 DESC",
         params![w.start, w.end],
         |r| {
             Ok(Agent {
                 class: s(r, 0),
                 name: s(r, 1),
-                fetches: z(r, 2),
-                addresses: z(r, 3),
-                sites: z(r, 4),
-                last: z(r, 5),
-                first: z(r, 6),
-                pages: z(r, 7),
-                failed: z(r, 8),
+                verdict: s(r, 2),
+                operator: s(r, 3),
+                fetches: z(r, 4),
+                blocks: z(r, 5),
+                sites: z(r, 6),
+                last: z(r, 7),
+                first: z(r, 8),
+                pages: z(r, 9),
+                failed: z(r, 10),
                 paths: Vec::new(),
             })
         },
     )?;
     let mut paths: BTreeMap<AgentKey, Vec<(String, String, i64)>> = BTreeMap::new();
-    for (c, n, site, path, count) in rows(
+    for (key, site, path, count) in rows(
         conn,
-        "SELECT agent_class, agent_name, site, path, COUNT(*) FROM requests \
+        "SELECT agent_class, agent_name, crawler_verdict, crawler_operator, site, path, COUNT(*) FROM requests \
          WHERE ts >= ?1 AND ts < ?2 AND (agent_class IS NULL OR agent_class != 'human') \
-         GROUP BY 1, 2, 3, 4 ORDER BY 5 DESC LIMIT 20000",
+         GROUP BY 1, 2, 3, 4, 5, 6 ORDER BY 7 DESC LIMIT 20000",
         params![w.start, w.end],
-        |r| Ok((s(r, 0), s(r, 1), s(r, 2).unwrap_or_default(), s(r, 3).unwrap_or_default(), z(r, 4))),
+        |r| {
+            Ok((
+                (s(r, 0), s(r, 1), s(r, 2), s(r, 3)),
+                s(r, 4).unwrap_or_default(),
+                s(r, 5).unwrap_or_default(),
+                z(r, 6),
+            ))
+        },
     )? {
-        let list = paths.entry((c, n)).or_default();
+        let list = paths.entry(key).or_default();
         if list.len() < 12 {
             list.push((site, path, count));
         }
     }
     for a in &mut agents {
-        if let Some(p) = paths.remove(&(a.class.clone(), a.name.clone())) {
+        let key = (
+            a.class.clone(),
+            a.name.clone(),
+            a.verdict.clone(),
+            a.operator.clone(),
+        );
+        if let Some(p) = paths.remove(&key) {
             a.paths = p;
         }
     }
@@ -135,9 +159,10 @@ pub fn page(conn: &Connection, range: Range, now: i64) -> Result<(String, String
             let g = s(r, 1).unwrap_or_default();
             let k = keys.iter().position(|k| *k == g).unwrap_or(4);
             if let (Some(i), Some(row)) = (w.slot(z(r, 0)), series.get_mut(k))
-                && let Some(v) = row.get_mut(i) {
-                    *v += 1;
-                }
+                && let Some(v) = row.get_mut(i)
+            {
+                *v += 1;
+            }
         }
     }
     let total_of = |cls: &[&str]| -> i64 {
@@ -163,9 +188,21 @@ pub fn page(conn: &Connection, range: Range, now: i64) -> Result<(String, String
 
     h.push_str("<div class=\"ai3\">");
     for (key, label, sub) in [
-        ("ai_user", "AI fetching for someone", "a person asked an assistant, and it read your page"),
-        ("ai_search", "AI search indexers", "building the index AI answers draw on"),
-        ("ai_train", "AI training crawlers", "collecting pages to train models"),
+        (
+            "ai_user",
+            "AI fetching for someone",
+            "a person asked an assistant, and it read your page",
+        ),
+        (
+            "ai_search",
+            "AI search indexers",
+            "building the index AI answers draw on",
+        ),
+        (
+            "ai_train",
+            "AI training crawlers",
+            "collecting pages to train models",
+        ),
     ] {
         let class = html::color(Some(key));
         let _ = write!(
@@ -189,30 +226,53 @@ pub fn page(conn: &Connection, range: Range, now: i64) -> Result<(String, String
     let axis: Vec<String> = (0..w.buckets)
         .map(|i| {
             let t = w.bucket_start(i);
-            if range == Range::Day { fmt::hour_minute(t) } else { fmt::day_month(t) }
+            if range == Range::Day {
+                fmt::hour_minute(t)
+            } else {
+                fmt::day_month(t)
+            }
         })
         .collect();
-    let names = ["AI for someone", "AI search", "AI training", "previews", "other machines"];
+    let names = [
+        "AI for someone",
+        "AI search",
+        "AI training",
+        "previews",
+        "other machines",
+    ];
     let classes = ["ai-user", "ai-search", "ai-train", "preview", "machine"];
     let mut legend = String::from("<ul class=\"legend\">");
     let mut ser = Vec::new();
     for (i, values) in series.into_iter().enumerate() {
-        let (Some(class), Some(name)) = (classes.get(i), names.get(i)) else { continue };
+        let (Some(class), Some(name)) = (classes.get(i), names.get(i)) else {
+            continue;
+        };
         let _ = write!(
             legend,
             "<li><i class=\"sw b-{class}\"></i>{name} <b>{}</b></li>",
             int(values.iter().sum())
         );
-        ser.push(Series { class, name, values });
+        ser.push(Series {
+            class,
+            name,
+            values,
+        });
     }
     legend.push_str("</ul>");
     if all == 0 {
-        h.push_str(&card("Machines over time", "", &empty(&format!("No machines came {}.", range.phrase()))));
+        h.push_str(&card(
+            "Machines over time",
+            "",
+            &empty(&format!("No machines came {}.", range.phrase())),
+        ));
     } else {
         h.push_str(&card(
             "Machines over time",
             "Every fetch by a machine, by kind.",
-            &format!("{legend}{}", chart::stacked(&ser, &labels, &axis, "Machine fetches over time by kind")),
+            &format!(
+                "{legend}{}",
+                chart::stacked(&ser, &labels, &axis, "Machine fetches over time by kind")
+            ),
         ));
     }
 
@@ -241,7 +301,14 @@ pub fn page(conn: &Connection, range: Range, now: i64) -> Result<(String, String
     Ok(("Machines".into(), h))
 }
 
-fn section(key: &str, title: &str, explain: &str, list: &[&Agent], range: Range, now: i64) -> String {
+fn section(
+    key: &str,
+    title: &str,
+    explain: &str,
+    list: &[&Agent],
+    range: Range,
+    now: i64,
+) -> String {
     let class = html::color(Some(key));
     let mut h = format!(
         "<section class=\"card\" id=\"{key}\"><h2><i class=\"sw b-{class}\"></i>{}</h2><p class=\"sub\">{}</p>",
@@ -271,8 +338,12 @@ fn section(key: &str, title: &str, explain: &str, list: &[&Agent], range: Range,
             "{} {} · {} {} · {} {}",
             int(a.pages),
             if a.pages == 1 { "page" } else { "pages" },
-            int(a.addresses),
-            if a.addresses == 1 { "address" } else { "addresses" },
+            int(a.blocks),
+            if a.blocks == 1 {
+                "address block"
+            } else {
+                "address blocks"
+            },
             int(a.sites),
             if a.sites == 1 { "site" } else { "sites" },
         );
@@ -297,6 +368,10 @@ fn section(key: &str, title: &str, explain: &str, list: &[&Agent], range: Range,
                 );
             }
             read.push_str("</ul></details>");
+        }
+        let mark = html::crawler_mark(a.verdict.as_deref(), a.operator.as_deref());
+        if !mark.is_empty() {
+            extra = format!("{mark} {extra}");
         }
         let _ = write!(
             h,

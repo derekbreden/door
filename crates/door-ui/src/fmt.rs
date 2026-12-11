@@ -406,7 +406,10 @@ mod tests {
         assert_eq!(civil(days_from_civil(2026, 12, 11)), (2026, 12, 11));
         assert_eq!(civil(days_from_civil(2024, 2, 29)), (2024, 2, 29));
         assert_eq!(iso(0), "1970-01-01T00:00:00Z");
-        assert_eq!(date(days_from_civil(2026, 12, 11) * 86_400_000_000), "11 Dec 2026");
+        assert_eq!(
+            date(days_from_civil(2026, 12, 11) * 86_400_000_000),
+            "11 Dec 2026"
+        );
     }
 
     #[test]

@@ -94,15 +94,33 @@ fn scalar(key: &str, v: &Value) -> String {
                 }
             } else if key.ends_with("_ts") || key == "ts" {
                 n.as_i64()
-                    .map(|t| format!("{} <span class=\"faint\">{}</span>", fmt::time_el(t), int(t)))
+                    .map(|t| {
+                        format!(
+                            "{} <span class=\"faint\">{}</span>",
+                            fmt::time_el(t),
+                            int(t)
+                        )
+                    })
                     .unwrap_or_else(|| n.to_string())
             } else if key.ends_with("_us") {
                 n.as_i64()
-                    .map(|t| format!("{} <span class=\"faint\">({} µs)</span>", fmt::micros(t), int(t)))
+                    .map(|t| {
+                        format!(
+                            "{} <span class=\"faint\">({} µs)</span>",
+                            fmt::micros(t),
+                            int(t)
+                        )
+                    })
                     .unwrap_or_else(|| n.to_string())
             } else if key.contains("bytes") {
                 n.as_i64()
-                    .map(|b| format!("{} <span class=\"faint\">({})</span>", int(b), fmt::bytes(b)))
+                    .map(|b| {
+                        format!(
+                            "{} <span class=\"faint\">({})</span>",
+                            int(b),
+                            fmt::bytes(b)
+                        )
+                    })
                     .unwrap_or_else(|| n.to_string())
             } else {
                 n.as_i64().map(int).unwrap_or_else(|| n.to_string())
@@ -140,17 +158,24 @@ pub fn value(key: &str, v: &Value) -> String {
             let mut h = String::from("<div class=\"scroll\"><table class=\"t\">");
             for i in items {
                 let (a, b) = match i {
-                    Value::Array(p) => (p.first().unwrap_or(&Value::Null), p.get(1).unwrap_or(&Value::Null)),
+                    Value::Array(p) => (
+                        p.first().unwrap_or(&Value::Null),
+                        p.get(1).unwrap_or(&Value::Null),
+                    ),
                     _ => continue,
                 };
                 let a = match a {
                     Value::String(s) => esc(s),
                     other => esc(&other.to_string()),
                 };
-                let _ = write!(h, "<tr><th>{a}</th><td class=\"mono\">{}</td></tr>", match b {
-                    Value::String(s) => esc(s),
-                    other => esc(&other.to_string()),
-                });
+                let _ = write!(
+                    h,
+                    "<tr><th>{a}</th><td class=\"mono\">{}</td></tr>",
+                    match b {
+                        Value::String(s) => esc(s),
+                        other => esc(&other.to_string()),
+                    }
+                );
             }
             h.push_str("</table></div>");
             h
@@ -181,7 +206,11 @@ fn header<'a>(v: &'a Value, path: &[&str], name: &str) -> Option<&'a str> {
     }
     cur.as_array()?.iter().find_map(|pair| {
         let k = pair.get(0)?.as_str()?;
-        if k.eq_ignore_ascii_case(name) { pair.get(1)?.as_str() } else { None }
+        if k.eq_ignore_ascii_case(name) {
+            pair.get(1)?.as_str()
+        } else {
+            None
+        }
     })
 }
 
@@ -191,7 +220,14 @@ pub fn page(conn: &Connection, id: &str, now: i64) -> Result<(String, String), D
         "SELECT raw, visit_id, conn_id, 'request' FROM requests WHERE id = ?1 \
          UNION ALL SELECT raw, NULL, NULL, 'connection' FROM connections WHERE id = ?1 LIMIT 1",
         params![id],
-        |r| Ok((s(r, 0).unwrap_or_default(), s(r, 1), s(r, 2), s(r, 3).unwrap_or_default())),
+        |r| {
+            Ok((
+                s(r, 0).unwrap_or_default(),
+                s(r, 1),
+                s(r, 2),
+                s(r, 3).unwrap_or_default(),
+            ))
+        },
     )?;
     let Some((raw, visit_id, conn_id, table)) = found else {
         return Err(DbError::NotFound(format!("No record with the id {id}.")));
@@ -200,7 +236,10 @@ pub fn page(conn: &Connection, id: &str, now: i64) -> Result<(String, String), D
     let mut h = String::new();
     let ts = v.get("ts").and_then(Value::as_i64);
     let title = if table == "request" {
-        let method = v.pointer("/req/method").and_then(Value::as_str).unwrap_or("");
+        let method = v
+            .pointer("/req/method")
+            .and_then(Value::as_str)
+            .unwrap_or("");
         let path = v.pointer("/req/path").and_then(Value::as_str).unwrap_or("");
         format!("{method} {}", fmt::clip(path, 80))
     } else {
@@ -217,7 +256,10 @@ pub fn page(conn: &Connection, id: &str, now: i64) -> Result<(String, String), D
 
     let mut links = Vec::new();
     if let Some(vid) = &visit_id {
-        links.push(format!("<a href=\"/visits/{}\">The whole visit →</a>", url(vid)));
+        links.push(format!(
+            "<a href=\"/visits/{}\">The whole visit →</a>",
+            url(vid)
+        ));
     }
     let mut siblings = String::new();
     if let Some(cid) = &conn_id {
@@ -225,10 +267,20 @@ pub fn page(conn: &Connection, id: &str, now: i64) -> Result<(String, String), D
             conn,
             "SELECT id, path, status FROM requests WHERE conn_id = ?1 AND id != ?2 ORDER BY ts LIMIT 50",
             params![cid, id],
-            |r| Ok((s(r, 0).unwrap_or_default(), s(r, 1).unwrap_or_default(), s(r, 2))),
+            |r| {
+                Ok((
+                    s(r, 0).unwrap_or_default(),
+                    s(r, 1).unwrap_or_default(),
+                    s(r, 2),
+                ))
+            },
         )?;
         if !others.is_empty() {
-            let _ = write!(siblings, "<details class=\"fold\"><summary><span>Other requests on the same connection <span class=\"muted\">{}</span></span></summary><ul class=\"bl\">", others.len());
+            let _ = write!(
+                siblings,
+                "<details class=\"fold\"><summary><span>Other requests on the same connection <span class=\"muted\">{}</span></span></summary><ul class=\"bl\">",
+                others.len()
+            );
             for (oid, p, st) in others {
                 let _ = write!(
                     siblings,
@@ -243,16 +295,29 @@ pub fn page(conn: &Connection, id: &str, now: i64) -> Result<(String, String), D
     }
 
     let get = |p: &str| v.pointer(p).filter(|x| !x.is_null());
-    let text = |p: &str| get(p).map(|x| match x {
-        Value::String(s) => esc(s),
-        other => esc(&other.to_string()),
-    });
+    let text = |p: &str| {
+        get(p).map(|x| match x {
+            Value::String(s) => esc(s),
+            other => esc(&other.to_string()),
+        })
+    };
     let summary = kv(&[
-        ("Address", get("/conn/ip").and_then(Value::as_str).map(|ip| {
+        ("Address block", get("/conn/net").and_then(Value::as_str).filter(|n| !n.is_empty()).map(|net| {
             format!(
-                "<span class=\"mono\">{}</span>{}",
-                esc(ip),
+                "<span class=\"mono\">{}</span>{}<div class=\"small faint\">The full address is not kept.</div>",
+                esc(net),
                 get("/conn/port").map(|p| format!("<span class=\"faint\"> port {p}</span>")).unwrap_or_default()
+            )
+        })),
+        ("Same-day visitor mark", get("/visitor").and_then(Value::as_str).map(html::visitor_mark)),
+        ("Crawler", get("/crawler/name").and_then(Value::as_str).map(|name| {
+            format!(
+                "{} {}",
+                esc(name),
+                html::crawler_mark(
+                    get("/crawler/verdict").and_then(Value::as_str),
+                    get("/crawler/operator").and_then(Value::as_str),
+                )
             )
         })),
         ("Host", text("/req/authority")),
@@ -275,25 +340,61 @@ pub fn page(conn: &Connection, id: &str, now: i64) -> Result<(String, String), D
     top.push_str(&siblings);
     h.push_str(&card("In short", "", &top));
 
-    let sections: [(&str, &str, &str); 9] = [
-        ("req", "Request", "Everything the visitor asked, every header included."),
+    let sections: [(&str, &str, &str); 11] = [
+        (
+            "req",
+            "Request",
+            "Everything the visitor asked, every header included.",
+        ),
         ("resp", "Answer", "What the server sent back."),
         ("route", "Which site answered", ""),
-        ("tls", "Secure connection and TLS hello", "What the client offered before anything was agreed."),
+        (
+            "tls",
+            "Secure connection and TLS hello",
+            "What the client offered before anything was agreed.",
+        ),
         ("h2", "HTTP/2 opening", ""),
-        ("syn", "First TCP packet", "Read back from the kernel: the shape of the very first packet."),
-        ("tcp", "Connection counters", "Kernel measurements when the record was written."),
+        (
+            "syn",
+            "First TCP packet",
+            "Read back from the kernel: the shape of the very first packet.",
+        ),
+        (
+            "tcp",
+            "Connection counters",
+            "Kernel measurements when the record was written.",
+        ),
         ("end", "How the connection ended", ""),
         ("conn", "Connection", ""),
+        (
+            "origin",
+            "Where the address was",
+            "Looked up from the full address while the connection was open.",
+        ),
+        (
+            "crawler",
+            "Crawler check",
+            "Whether the address was in the list the crawler's operator publishes.",
+        ),
     ];
     let mut body = String::new();
     for (key, title, explain) in sections {
-        let Some(part) = v.get(key).filter(|x| !x.is_null()) else { continue };
-        let open = if matches!(key, "req" | "resp" | "end") { " open" } else { "" };
+        let Some(part) = v.get(key).filter(|x| !x.is_null()) else {
+            continue;
+        };
+        let open = if matches!(key, "req" | "resp" | "end") {
+            " open"
+        } else {
+            ""
+        };
         let _ = write!(
             body,
             "<details class=\"fold\"{open}><summary><span>{title}</span></summary>{}{}</details>",
-            if explain.is_empty() { String::new() } else { format!("<p class=\"small muted\">{explain}</p>") },
+            if explain.is_empty() {
+                String::new()
+            } else {
+                format!("<p class=\"small muted\">{explain}</p>")
+            },
             value(key, part)
         );
     }

@@ -101,7 +101,8 @@ type Params = Query<HashMap<String, String>>;
 const PAGE_LIMIT: Duration = Duration::from_secs(15);
 
 fn csp() -> HeaderValue {
-    let hash = |s: &str| base64::engine::general_purpose::STANDARD.encode(Sha256::digest(s.as_bytes()));
+    let hash =
+        |s: &str| base64::engine::general_purpose::STANDARD.encode(Sha256::digest(s.as_bytes()));
     let value = format!(
         "default-src 'none'; style-src 'sha256-{}'; script-src 'sha256-{}'; img-src 'self' data:; \
          connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
@@ -134,7 +135,10 @@ pub fn router(options: UiOptions) -> Router {
         .route("/api/query", post(api_query))
         .route("/health", get(health))
         .fallback(not_found)
-        .layer(middleware::from_fn_with_state(shared.clone(), security_headers))
+        .layer(middleware::from_fn_with_state(
+            shared.clone(),
+            security_headers,
+        ))
         .with_state(shared)
 }
 
@@ -143,19 +147,33 @@ async fn security_headers(State(shared): St, req: Request, next: Next) -> Respon
     let h = res.headers_mut();
     h.insert(header::CONTENT_SECURITY_POLICY, shared.csp.clone());
     h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
-    h.insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
+    h.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("no-referrer"),
+    );
     h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    h.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
     res
 }
 
 fn param(q: &HashMap<String, String>, k: &str) -> Option<String> {
-    q.get(k).map(|v| v.trim().to_string()).filter(|v| !v.is_empty())
+    q.get(k)
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
 }
 
 /// Renders a page: `f` runs on a blocking thread with a read-only connection and returns the
 /// page title and body; the frame (header, site menu, footer) is added around it.
-async fn render<F>(shared: Arc<Shared>, nav: Nav, range: Range, site: Option<String>, f: F) -> Response
+async fn render<F>(
+    shared: Arc<Shared>,
+    nav: Nav,
+    range: Range,
+    site: Option<String>,
+    f: F,
+) -> Response
 where
     F: FnOnce(&Connection, &[String], i64) -> Result<(String, String), DbError> + Send + 'static,
 {
@@ -163,7 +181,10 @@ where
     let path = shared.options.db_path.clone();
     let result = db::run(path, PAGE_LIMIT, move |conn| {
         let sites = db::sites(conn)?;
-        let newest = db::one(conn, "SELECT MAX(ts) FROM requests", [], |r| Ok(db::n(r, 0)))?.flatten();
+        let newest = db::one(conn, "SELECT MAX(ts) FROM requests", [], |r| {
+            Ok(db::n(r, 0))
+        })?
+        .flatten();
         let (title, body) = f(conn, &sites, now)?;
         Ok((sites, newest, title, body))
     })
@@ -243,7 +264,10 @@ async fn live(State(s): St, Query(q): Params) -> Response {
     let site = param(&q, "site");
     let now = db::now_us();
     let path = s.options.db_path.clone();
-    let result = db::run(path, PAGE_LIMIT, move |c| overview::latest(c, site.as_deref(), 25)).await;
+    let result = db::run(path, PAGE_LIMIT, move |c| {
+        overview::latest(c, site.as_deref(), 25)
+    })
+    .await;
     match result {
         Ok(items) => Html(overview::render_latest(&items, now)).into_response(),
         Err(e) => {
@@ -265,17 +289,26 @@ async fn visits_page(State(s): St, Query(q): Params) -> Response {
         before: param(&q, "before").and_then(|b| b.parse().ok()),
     };
     let site = filter.site.clone();
-    render(s, Nav::Visits, range, site, move |c, sites, now| visits::list(c, &filter, sites, now)).await
+    render(s, Nav::Visits, range, site, move |c, sites, now| {
+        visits::list(c, &filter, sites, now)
+    })
+    .await
 }
 
 async fn visit_page(State(s): St, Path(id): Path<String>, Query(q): Params) -> Response {
     let range = Range::parse(q.get("range").map(String::as_str));
-    render(s, Nav::Visits, range, None, move |c, _, now| visits::detail(c, &id, now)).await
+    render(s, Nav::Visits, range, None, move |c, _, now| {
+        visits::detail(c, &id, now)
+    })
+    .await
 }
 
 async fn machines_page(State(s): St, Query(q): Params) -> Response {
     let range = Range::parse(q.get("range").map(String::as_str));
-    render(s, Nav::Machines, range, None, move |c, _, now| machines::page(c, range, now)).await
+    render(s, Nav::Machines, range, None, move |c, _, now| {
+        machines::page(c, range, now)
+    })
+    .await
 }
 
 async fn connections_page(State(s): St, Query(q): Params) -> Response {
@@ -291,12 +324,18 @@ async fn trouble_page(State(s): St, Query(q): Params) -> Response {
     let range = Range::parse(q.get("range").map(String::as_str));
     let site = param(&q, "site");
     let s2 = site.clone();
-    render(s, Nav::Trouble, range, site, move |c, _, now| trouble::page(c, range, s2.as_deref(), now)).await
+    render(s, Nav::Trouble, range, site, move |c, _, now| {
+        trouble::page(c, range, s2.as_deref(), now)
+    })
+    .await
 }
 
 async fn record_page(State(s): St, Path(id): Path<String>, Query(q): Params) -> Response {
     let range = Range::parse(q.get("range").map(String::as_str));
-    render(s, Nav::None, range, None, move |c, _, now| records::page(c, &id, now)).await
+    render(s, Nav::None, range, None, move |c, _, now| {
+        records::page(c, &id, now)
+    })
+    .await
 }
 
 async fn ask_page(s: Arc<Shared>, q: &HashMap<String, String>, sql: Option<String>) -> Response {
@@ -307,7 +346,10 @@ async fn ask_page(s: Arc<Shared>, q: &HashMap<String, String>, sql: Option<Strin
         Some(sql) => Some(db::run(path, ask::TIME_LIMIT, move |c| ask::execute(c, &sql)).await),
         None => None,
     };
-    render(s, Nav::Ask, range, None, move |c, _, _| ask::page(c, sql.as_deref(), answer)).await
+    render(s, Nav::Ask, range, None, move |c, _, _| {
+        ask::page(c, sql.as_deref(), answer)
+    })
+    .await
 }
 
 async fn ask_get(State(s): St, Query(q): Params) -> Response {
@@ -315,7 +357,11 @@ async fn ask_get(State(s): St, Query(q): Params) -> Response {
     ask_page(s, &q, sql).await
 }
 
-async fn ask_post(State(s): St, Query(q): Params, Form(form): Form<HashMap<String, String>>) -> Response {
+async fn ask_post(
+    State(s): St,
+    Query(q): Params,
+    Form(form): Form<HashMap<String, String>>,
+) -> Response {
     let sql = form.get("sql").cloned();
     ask_page(s, &q, sql).await
 }
@@ -338,7 +384,11 @@ fn api_error(e: &DbError) -> Response {
 async fn api_overview(State(s): St, Query(q): Params) -> Response {
     let range = Range::parse(q.get("range").map(String::as_str));
     let path = s.options.db_path.clone();
-    match db::run(path, PAGE_LIMIT, move |c| overview::gather(c, None, range, db::now_us())).await {
+    match db::run(path, PAGE_LIMIT, move |c| {
+        overview::gather(c, None, range, db::now_us())
+    })
+    .await
+    {
         Ok(o) => Json(o).into_response(),
         Err(e) => api_error(&e),
     }
@@ -347,15 +397,27 @@ async fn api_overview(State(s): St, Query(q): Params) -> Response {
 async fn api_site(State(s): St, Path(site): Path<String>, Query(q): Params) -> Response {
     let range = Range::parse(q.get("range").map(String::as_str));
     let path = s.options.db_path.clone();
-    match db::run(path, PAGE_LIMIT, move |c| overview::gather(c, Some(&site), range, db::now_us())).await {
+    match db::run(path, PAGE_LIMIT, move |c| {
+        overview::gather(c, Some(&site), range, db::now_us())
+    })
+    .await
+    {
         Ok(o) => Json(o).into_response(),
         Err(e) => api_error(&e),
     }
 }
 
 async fn api_query(State(s): St, body: Option<Json<serde_json::Value>>) -> Response {
-    let Some(sql) = body.as_ref().and_then(|b| b.get("sql")).and_then(|v| v.as_str()).map(str::to_string) else {
-        return json_error(StatusCode::BAD_REQUEST, "send JSON like {\"sql\": \"SELECT ...\"}");
+    let Some(sql) = body
+        .as_ref()
+        .and_then(|b| b.get("sql"))
+        .and_then(|v| v.as_str())
+        .map(str::to_string)
+    else {
+        return json_error(
+            StatusCode::BAD_REQUEST,
+            "send JSON like {\"sql\": \"SELECT ...\"}",
+        );
     };
     let path = s.options.db_path.clone();
     match db::run(path, ask::TIME_LIMIT, move |c| ask::execute(c, &sql)).await {
@@ -368,8 +430,12 @@ async fn health(State(s): St) -> Response {
     let path = s.options.db_path.clone();
     let now = db::now_us();
     let result = db::run(path, PAGE_LIMIT, move |c| {
-        let count = |sql: &str| -> Result<i64, DbError> { Ok(db::one(c, sql, [], |r| Ok(db::z(r, 0)))?.unwrap_or(0)) };
-        let max = |sql: &str| -> Result<Option<i64>, DbError> { Ok(db::one(c, sql, [], |r| Ok(db::n(r, 0)))?.flatten()) };
+        let count = |sql: &str| -> Result<i64, DbError> {
+            Ok(db::one(c, sql, [], |r| Ok(db::z(r, 0)))?.unwrap_or(0))
+        };
+        let max = |sql: &str| -> Result<Option<i64>, DbError> {
+            Ok(db::one(c, sql, [], |r| Ok(db::n(r, 0)))?.flatten())
+        };
         let newest = max("SELECT MAX(ts) FROM requests")?;
         Ok(json!({
             "status": "ok",
@@ -385,15 +451,25 @@ async fn health(State(s): St) -> Response {
     .await;
     match result {
         Ok(v) => Json(v).into_response(),
-        Err(DbError::Missing(_)) => (StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "status": "missing" }))).into_response(),
-        Err(e) => (StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "status": "error", "error": e.to_string() }))).into_response(),
+        Err(DbError::Missing(_)) => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "status": "missing" })),
+        )
+            .into_response(),
+        Err(e) => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "status": "error", "error": e.to_string() })),
+        )
+            .into_response(),
     }
 }
 
 async fn not_found(State(s): St, Query(q): Params) -> Response {
     let range = Range::parse(q.get("range").map(String::as_str));
     render(s, Nav::None, range, None, |_, _, _| {
-        Err(DbError::NotFound("There is no page at this address.".into()))
+        Err(DbError::NotFound(
+            "There is no page at this address.".into(),
+        ))
     })
     .await
 }

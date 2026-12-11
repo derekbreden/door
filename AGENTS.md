@@ -1,14 +1,15 @@
 # door
 
-One Rust program that answers for Derek's sites, records every connection and request in full,
-and serves a private analysis site over those records. It runs on small Linux machines that
+One Rust program that answers for Derek's sites, records every connection and request in full
+except for the visitor's address, and serves a private analysis site over those records. It runs on small Linux machines that
 visitors connect to directly; nothing else sits in front of it.
 
 ## Layout
 
 | Crate | What it holds |
 | --- | --- |
-| `door-record` | The record written for every connection and request. The shared vocabulary. |
+| `door-record` | The record written for every connection and request, and the cut that keeps a full address out of it. The shared vocabulary. |
+| `door-address` | What needs a client's full address while its connection is open: the daily visitor stand-in, crawler address lists, and the machine's short list of recent addresses. |
 | `door-wire` | Parsers for what arrives on the wire: TLS ClientHello (with JA3 and JA4), the first TCP packet, the HTTP/2 preface. No I/O. |
 | `door-net` | Accepting connections: reading the first TCP packet and kernel counters on Linux, reading the ClientHello before TLS starts. |
 | `door-sites` | Serving a static site from a directory the way GitHub Pages does, and keeping that directory in step with a GitHub repository. |
@@ -39,6 +40,18 @@ visitors connect to directly; nothing else sits in front of it.
   in use before calling it: sources are under `~/.cargo/registry/src/` after `cargo fetch`.
 - Do not commit. The session that started you commits.
 - Never print a secret. Keys come from the environment; print lengths or booleans only.
+
+## A client's full address
+
+A record, the analysis database, the object store and the machine's log never hold a client's
+full IP address. `README.md` says what is kept instead and why.
+
+- The full address exists in `door`'s `ConnCtx::peer` while a connection is open, and in
+  `door-address`'s `Recent` files on the machine for 48 hours. Nowhere else.
+- Anything new that would write an address (a log line, a column, a header copied into a
+  record, an error message) writes `door_record::net_of(address)` instead, or nothing.
+- `door-record`'s `Conn::v1_ip` is the address from records written before version 2. It is
+  read into memory, never serialized.
 
 ## Code
 

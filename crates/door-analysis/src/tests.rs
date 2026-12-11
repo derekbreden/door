@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use door_record::{Conn, ConnEnd, Kind, Record, Req, Resp, Route, Syn, TcpStats};
+use door_record::{Conn, ConnEnd, Crawler, Kind, Origin, Record, Req, Resp, Route, Syn, TcpStats};
 use object_store::memory::InMemory;
 use object_store::path::Path as StorePath;
 use object_store::{ObjectStore, ObjectStoreExt};
@@ -19,6 +19,38 @@ fn base_ts() -> i64 {
 
 fn id(n: u32) -> String {
     format!("0193b2f0-0000-7000-8000-{n:012}")
+}
+
+fn fnv(s: &str) -> u64 {
+    s.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3)
+    })
+}
+
+/// A stand-in shaped like the server's: one address, user agent and site on one day.
+fn stand_in(ts: i64, site: &str, ip: &str, ua: &str) -> String {
+    let text = format!("{}|{site}|{ip}|{ua}", derive::day_of(ts));
+    format!("{:016x}{:016x}", fnv(&text), fnv(&format!("{text}|2")))
+}
+
+fn net(ip: &str) -> String {
+    door_record::net_of(ip.parse().unwrap())
+}
+
+/// `record` as a version 1 build would have written it, with `ip` as the client's address.
+fn v1_line(record: &Record, ip: &str) -> String {
+    let mut value = serde_json::to_value(record).unwrap();
+    let obj = value.as_object_mut().unwrap();
+    obj.insert("v".into(), 1.into());
+    for gone in ["visitor", "origin", "crawler"] {
+        obj.remove(gone);
+    }
+    let conn = obj.get_mut("conn").unwrap().as_object_mut().unwrap();
+    conn.remove("net");
+    conn.insert("ip".into(), ip.into());
+    let mut line = serde_json::to_string(&value).unwrap();
+    line.push('\n');
+    line
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -52,13 +84,17 @@ fn request(
         ts,
         conn: Conn {
             id: format!("c-{n}"),
-            ip: ip.into(),
+            net: net(ip),
+            v1_ip: None,
             port: 50_000,
             local_ip: "198.51.100.1".into(),
             local_port: 443,
             accepted_ts: ts,
             seq: 1,
         },
+        visitor: Some(stand_in(ts, "example", ip, ua)),
+        origin: None,
+        crawler: None,
         syn: Some(Syn {
             ip_version: 4,
             ttl: 51,
@@ -124,13 +160,17 @@ fn connection(n: u32, ts: i64, node: &str) -> Record {
         ts,
         conn: Conn {
             id: format!("c-{n}"),
-            ip: "203.0.113.50".into(),
+            net: "203.0.113.0/24".into(),
+            v1_ip: None,
             port: 1234,
             local_ip: "198.51.100.1".into(),
             local_port: 443,
             accepted_ts: ts,
             seq: 0,
         },
+        visitor: Some(stand_in(ts, "", "203.0.113.50", "")),
+        origin: None,
+        crawler: None,
         syn: None,
         tls: None,
         h2: None,
@@ -170,11 +210,40 @@ async fn put(store: &InMemory, key: &str, data: Vec<u8>) {
 }
 
 async fn open(store: Arc<InMemory>, dir: &std::path::Path) -> Analysis {
+    let options = AnalysisOptions::new(dir.join("db/analysis.sqlite3"));
+    Analysis::open(store, options).await.unwrap()
+}
+
+async fn open_with(store: Arc<InMemory>, dir: &std::path::Path, locator: Locator) -> Analysis {
     let options = AnalysisOptions {
-        geo_dir: Some(dir.join("no-geo")),
+        locator: Some(Arc::new(locator)),
         ..AnalysisOptions::new(dir.join("db/analysis.sqlite3"))
     };
     Analysis::open(store, options).await.unwrap()
+}
+
+fn table_locator() -> Locator {
+    Locator::from_table(vec![
+        (
+            "203.0.113.".into(),
+            GeoInfo {
+                country: Some("NZ".into()),
+                city: Some("Wellington".into()),
+                asn: Some(64500),
+                as_org: Some("Example Broadband".into()),
+                ..GeoInfo::default()
+            },
+        ),
+        (
+            "198.18.".into(),
+            GeoInfo {
+                country: Some("DE".into()),
+                asn: Some(24940),
+                as_org: Some("Hetzner Online GmbH".into()),
+                ..GeoInfo::default()
+            },
+        ),
+    ])
 }
 
 fn count(conn: &Connection, sql: &str) -> i64 {
@@ -354,7 +423,7 @@ async fn ingests_requests_and_connections_from_two_nodes() {
     // One person on 73.1.1.1 across two nodes is one visit: two pages and a stylesheet.
     let v: (i64, i64, String, String, i64, String, String) = conn
         .query_row(
-            "SELECT requests, pages, entry_path, exit_path, loaded_assets, agent_class, entry_referer_host FROM visits WHERE ip = '73.1.1.1'",
+            "SELECT requests, pages, entry_path, exit_path, loaded_assets, agent_class, entry_referer_host FROM visits WHERE net = '73.1.1.0/24'",
             [],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)),
         )
@@ -375,7 +444,7 @@ async fn ingests_requests_and_connections_from_two_nodes() {
     assert_eq!(
         count(
             &conn,
-            "SELECT agent_class = 'probe' FROM visits WHERE ip = '5.5.5.5'"
+            "SELECT agent_class = 'probe' FROM visits WHERE net = '5.5.5.0/24'"
         ),
         1
     );
@@ -581,4 +650,365 @@ fn batch_key_times() {
         Some(1_796_000_000_123)
     );
     assert_eq!(key_millis("records/v1/README"), None);
+}
+
+/// Every text in every column of every table, with where it was found.
+fn all_text(conn: &Connection) -> Vec<(String, String)> {
+    let tables: Vec<String> = conn
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    let mut out = Vec::new();
+    for table in tables {
+        let mut stmt = conn.prepare(&format!("SELECT * FROM {table}")).unwrap();
+        let names: Vec<String> = stmt.column_names().map(str::to_string).collect();
+        let mut rows = stmt.query([]).unwrap();
+        while let Some(row) = rows.next().unwrap() {
+            for (i, name) in names.iter().enumerate() {
+                let value = match row.get_ref(i).unwrap() {
+                    rusqlite::types::ValueRef::Text(t) => String::from_utf8_lossy(t).into_owned(),
+                    rusqlite::types::ValueRef::Blob(b) => String::from_utf8_lossy(b).into_owned(),
+                    rusqlite::types::ValueRef::Integer(n) => n.to_string(),
+                    rusqlite::types::ValueRef::Real(f) => f.to_string(),
+                    rusqlite::types::ValueRef::Null => continue,
+                };
+                out.push((format!("{table}.{name}"), value));
+            }
+        }
+    }
+    out
+}
+
+#[tokio::test]
+async fn a_full_address_from_a_version_1_record_is_stored_nowhere() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Arc::new(InMemory::new());
+    let t = base_ts();
+    let ip = "203.0.113.77";
+    // 203.0.113.77 is cb00714d in a captured header.
+    let packet = "4500003c1c4640004006b1e6cb00714dc6336401c350";
+    let mut first = page(1, t, "ash", ip, "/");
+    first.syn.as_mut().unwrap().raw = packet.into();
+    first
+        .req
+        .as_mut()
+        .unwrap()
+        .headers
+        .push(("x-forwarded-for".into(), "192.0.2.43, 203.0.113.77".into()));
+    let second = page(2, t + MIN, "ash", ip, "/about/");
+    let mut probe = connection(3, t + 2 * MIN, "ash");
+    probe.syn = Some(Syn {
+        ip_version: 4,
+        raw: packet.into(),
+        ..Syn::default()
+    });
+    let lines = [
+        v1_line(&first, ip),
+        v1_line(&second, ip),
+        v1_line(&probe, ip),
+    ];
+    for line in &lines {
+        assert!(line.contains(ip), "the test lines carry the address");
+    }
+    put(&store, &key(t, "ash", "v1"), compress(&lines.concat())).await;
+
+    let analysis = open_with(store, dir.path(), table_locator()).await;
+    let report = analysis.ingest_once().await.unwrap();
+    assert_eq!((report.requests, report.connections), (2, 1));
+
+    let conn = Connection::open(analysis.db_path()).unwrap();
+    let texts = all_text(&conn);
+    assert!(texts.len() > 100);
+    for needle in [ip, "192.0.2.43", "cb00714d", "\"ip\""] {
+        let found: Vec<&(String, String)> =
+            texts.iter().filter(|(_, v)| v.contains(needle)).collect();
+        assert!(
+            found.is_empty(),
+            "{needle} stored in {:?}",
+            found.iter().map(|f| &f.0).collect::<Vec<_>>()
+        );
+    }
+
+    // The address was still used while it was in memory: located, and the two pages grouped.
+    let (net, country, visitor, raw): (String, String, String, String) = conn
+        .query_row(
+            "SELECT net, country, visitor, raw FROM requests WHERE id = ?1",
+            [id(1)],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .unwrap();
+    assert_eq!((net.as_str(), country.as_str()), ("203.0.113.0/24", "NZ"));
+    assert_eq!(visitor.len(), 32);
+    assert!(visitor.bytes().all(|b| b.is_ascii_hexdigit()));
+    let kept = Record::from_line(&raw).unwrap();
+    assert_eq!(kept.conn.v1_ip, None);
+    assert_eq!(
+        kept.header("x-forwarded-for"),
+        Some("192.0.2.0/24, 203.0.113.0/24")
+    );
+    assert_eq!(count(&conn, "SELECT count(*) FROM visits"), 1);
+    assert_eq!(count(&conn, "SELECT requests FROM visits"), 2);
+    let (cnet, cvisitor): (String, String) = conn
+        .query_row("SELECT net, visitor FROM connections", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .unwrap();
+    assert_eq!(cnet, "203.0.113.0/24");
+    assert_ne!(
+        cvisitor, visitor,
+        "a connection's stand-in leaves out site and browser"
+    );
+}
+
+#[tokio::test]
+async fn crawler_verdicts_are_stored_and_an_impostor_is_a_probe() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Arc::new(InMemory::new());
+    let t = base_ts();
+    let googlebot = "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)";
+    let gptbot = "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; GPTBot/1.2; +https://openai.com/gptbot)";
+    let crawl = |n: u32, ts: i64, ip: &str, ua: &str, name: &str, operator: &str, verdict: &str| {
+        let mut r = request(n, ts, "ash", ip, ua, "/", None, 200, "text/html", None);
+        r.crawler = Some(Crawler {
+            name: name.into(),
+            operator: operator.into(),
+            verdict: verdict.into(),
+        });
+        r
+    };
+    let records = [
+        crawl(
+            1,
+            t,
+            "66.249.66.1",
+            googlebot,
+            "Googlebot",
+            "Google",
+            Crawler::REAL,
+        ),
+        crawl(
+            2,
+            t,
+            "198.18.0.9",
+            googlebot,
+            "Googlebot",
+            "Google",
+            Crawler::IMPOSTOR,
+        ),
+        crawl(
+            3,
+            t,
+            "198.18.0.10",
+            gptbot,
+            "GPTBot",
+            "OpenAI",
+            Crawler::UNCHECKED,
+        ),
+        crawl(
+            4,
+            t + MIN,
+            "198.18.0.10",
+            gptbot,
+            "GPTBot",
+            "OpenAI",
+            Crawler::IMPOSTOR,
+        ),
+        crawl(
+            5,
+            t + 2 * MIN,
+            "198.18.0.10",
+            gptbot,
+            "GPTBot",
+            "OpenAI",
+            Crawler::UNCHECKED,
+        ),
+    ];
+    put(&store, &key(t, "ash", "c"), batch(&records)).await;
+    let analysis = open(store, dir.path()).await;
+    analysis.ingest_once().await.unwrap();
+    let conn = Connection::open(analysis.db_path()).unwrap();
+    let rows: Vec<(String, String, String, String)> = conn
+        .prepare(
+            "SELECT agent_class, agent_name, crawler_verdict, crawler_operator FROM requests ORDER BY id",
+        )
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    let row = |a: &str, b: &str, c: &str, d: &str| (a.into(), b.into(), c.into(), d.into());
+    assert_eq!(
+        rows,
+        vec![
+            row("bot", "Googlebot", "real", "Google"),
+            row("probe", "Googlebot", "impostor", "Google"),
+            row("ai_train", "GPTBot", "unchecked", "OpenAI"),
+            row("probe", "GPTBot", "impostor", "OpenAI"),
+            row("ai_train", "GPTBot", "unchecked", "OpenAI"),
+        ]
+    );
+    let visits: Vec<(String, String, String, i64)> = conn
+        .prepare(
+            "SELECT net, agent_class, crawler_verdict, requests FROM visits ORDER BY net, requests",
+        )
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(
+        visits,
+        vec![
+            ("198.18.0.0/24".into(), "probe".into(), "impostor".into(), 1),
+            ("198.18.0.0/24".into(), "probe".into(), "impostor".into(), 3),
+            ("66.249.66.0/24".into(), "bot".into(), "real".into(), 1),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn location_comes_from_the_record_else_from_the_block() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Arc::new(InMemory::new());
+    let t = base_ts();
+    let mut answered = page(1, t, "ash", "198.18.0.9", "/");
+    answered.origin = Some(Origin {
+        country: Some("FI".into()),
+        city: Some("Helsinki".into()),
+        asn: Some(24940),
+        as_org: Some("Hetzner Online GmbH".into()),
+        ..Origin::default()
+    });
+    let unanswered = page(2, t, "ash", "203.0.113.9", "/");
+    put(&store, &key(t, "ash", "o"), batch(&[answered, unanswered])).await;
+    let analysis = open_with(store, dir.path(), table_locator()).await;
+    analysis.ingest_once().await.unwrap();
+    let conn = Connection::open(analysis.db_path()).unwrap();
+    let rows: Vec<(String, Option<String>, String)> = conn
+        .prepare("SELECT country, city, network_kind FROM requests ORDER BY id")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(
+        rows,
+        vec![
+            ("FI".into(), Some("Helsinki".into()), "hosting".into()),
+            ("NZ".into(), Some("Wellington".into()), "residential".into()),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn requests_without_a_stand_in_are_never_grouped() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Arc::new(InMemory::new());
+    let t = base_ts();
+    let records: Vec<Record> = (1..=3)
+        .map(|n| {
+            let mut r = page(n, t + i64::from(n) * MIN, "ash", "73.1.1.1", "/");
+            r.visitor = None;
+            r
+        })
+        .collect();
+    put(&store, &key(t, "ash", "n"), batch(&records)).await;
+    let analysis = open(store, dir.path()).await;
+    analysis.ingest_once().await.unwrap();
+    let conn = Connection::open(analysis.db_path()).unwrap();
+    assert_eq!(count(&conn, "SELECT count(*) FROM visits"), 3);
+    assert_eq!(
+        count(&conn, "SELECT count(*) FROM visits WHERE visitor IS NULL"),
+        3
+    );
+    assert_eq!(
+        count(&conn, "SELECT count(*) FROM requests WHERE visit_id = id"),
+        3
+    );
+}
+
+#[test]
+fn a_database_with_the_old_layout_is_emptied() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("old.sqlite3");
+    {
+        let old = Connection::open(&path).unwrap();
+        let _: String = old
+            .query_row("PRAGMA journal_mode=WAL", [], |r| r.get(0))
+            .unwrap();
+        old.execute_batch(
+            "CREATE TABLE requests (id TEXT PRIMARY KEY, ts INTEGER NOT NULL, ip TEXT, raw TEXT NOT NULL);
+             CREATE INDEX requests_ip_ts ON requests (ip, ts);
+             CREATE TABLE connections (id TEXT PRIMARY KEY, ts INTEGER NOT NULL, ip TEXT, raw TEXT NOT NULL);
+             CREATE TABLE visits (id TEXT PRIMARY KEY, site TEXT, ip TEXT, ua TEXT, started_ts INTEGER NOT NULL);
+             CREATE INDEX visits_key ON visits (ip, site, ua, started_ts);
+             CREATE TABLE ingested_objects (key TEXT PRIMARY KEY, records INTEGER NOT NULL, ingested_ts INTEGER NOT NULL);
+             CREATE TABLE meta (k TEXT PRIMARY KEY, v TEXT);
+             INSERT INTO requests VALUES ('r1', 1, '203.0.113.77', '{\"conn\":{\"ip\":\"203.0.113.77\"}}');
+             INSERT INTO connections VALUES ('c1', 1, '203.0.113.77', '{}');
+             INSERT INTO visits VALUES ('r1', 'blog', '203.0.113.77', 'ua', 1);
+             INSERT INTO ingested_objects VALUES ('records/v1/dt=2026-12-01/hh=00/a-1-x.ndjson.zst', 1, 1);
+             INSERT INTO meta VALUES ('schema_version', '1');",
+        )
+        .unwrap();
+    }
+    let conn = ingest::open_db(&path).unwrap();
+    for table in ["requests", "connections", "visits", "ingested_objects"] {
+        assert_eq!(
+            count(&conn, &format!("SELECT count(*) FROM {table}")),
+            0,
+            "{table}"
+        );
+        let cols: Vec<String> = conn
+            .prepare(&format!("SELECT name FROM pragma_table_info('{table}')"))
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert!(!cols.iter().any(|c| c == "ip"), "{table}: {cols:?}");
+    }
+    assert!(
+        all_text(&conn)
+            .iter()
+            .all(|(_, v)| !v.contains("203.0.113.77"))
+    );
+    let version: String = conn
+        .query_row("SELECT v FROM meta WHERE k = 'schema_version'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(version, ingest::DB_VERSION);
+    // Checked while the connection is still open, before closing could tidy anything up.
+    let mut wal = path.as_os_str().to_owned();
+    wal.push("-wal");
+    for file in [path.clone(), std::path::PathBuf::from(wal)] {
+        let Ok(bytes) = std::fs::read(&file) else {
+            continue;
+        };
+        assert!(
+            !bytes.windows(12).any(|w| w == b"203.0.113.77"),
+            "{} still holds the address",
+            file.display()
+        );
+    }
+    drop(conn);
+}
+
+#[test]
+fn a_current_database_is_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("current.sqlite3");
+    let conn = ingest::open_db(&path).unwrap();
+    conn.execute(
+        "INSERT INTO ingested_objects VALUES ('records/v1/dt=2026-12-01/hh=00/a-1-x.ndjson.zst', 1, 1)",
+        [],
+    )
+    .unwrap();
+    drop(conn);
+    let again = ingest::open_db(&path).unwrap();
+    assert_eq!(count(&again, "SELECT count(*) FROM ingested_objects"), 1);
 }

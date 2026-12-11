@@ -1,5 +1,7 @@
 //! What a machine says about itself at `/-/health` on its own hostname.
 
+use std::net::{IpAddr, Ipv4Addr};
+
 use serde_json::{Value, json};
 
 use crate::serve::{App, Handler};
@@ -56,5 +58,12 @@ pub fn report(app: &App) -> Value {
         },
         "certs": certs,
         "analysis": analysis,
+        "addresses": {
+            // Whether the location files are loaded, judged by an address every edition knows.
+            "location": app.locator.origin(IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8))).is_some(),
+            "visitor_key": app.keys.status(),
+            "crawler_lists": app.crawlers.status(),
+            "recent": app.recent.status(),
+        },
     })
 }

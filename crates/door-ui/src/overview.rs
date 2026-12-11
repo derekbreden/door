@@ -11,12 +11,15 @@ use crate::db::{self, DbError, Range, Window, n, rows, s, z};
 use crate::fmt::{self, esc, int, url};
 use crate::html::{self, Item, bars, card, empty};
 
-const PERSON: &str = "COALESCE(ip,'') || '|' || COALESCE(ua,'')";
+/// One person on one day: the visitor stand-in, which binds an address, a browser and a site
+/// for one UTC day. A request without one stands for a person of its own.
+const PERSON: &str = "COALESCE(visitor, visit_id, id)";
 const SCOPE: &str = "ts >= ?1 AND ts < ?2 AND (?3 IS NULL OR site = ?3)";
 
 #[derive(Debug, Default, Clone, Copy, Serialize)]
 pub struct Totals {
-    /// Distinct people (address and browser) who came.
+    /// Distinct people who came, counted per day: someone who returns on another day counts
+    /// again, because nothing that identifies them across days is kept.
     pub people: i64,
     /// Their visits (runs of activity with no 30-minute gap).
     pub visits: i64,
@@ -112,6 +115,10 @@ pub struct Activity {
     pub referer_host: Option<String>,
     pub visit_id: Option<String>,
     pub host: Option<String>,
+    /// `real`, `impostor` or `unchecked` when the user agent named a crawler whose operator
+    /// publishes its addresses.
+    pub crawler_verdict: Option<String>,
+    pub crawler_operator: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -196,7 +203,12 @@ fn totals(conn: &Connection, start: i64, end: i64, site: Option<&str>) -> Result
     .unwrap_or_default())
 }
 
-fn counts(conn: &Connection, sql: &str, w: &Window, site: Option<&str>) -> Result<Vec<Count>, DbError> {
+fn counts(
+    conn: &Connection,
+    sql: &str,
+    w: &Window,
+    site: Option<&str>,
+) -> Result<Vec<Count>, DbError> {
     rows(conn, sql, params![w.start, w.end, site], |r| {
         Ok(Count {
             label: s(r, 0),
@@ -206,7 +218,12 @@ fn counts(conn: &Connection, sql: &str, w: &Window, site: Option<&str>) -> Resul
 }
 
 /// Gathers everything the overview or a site page shows.
-pub fn gather(conn: &Connection, site: Option<&str>, range: Range, now: i64) -> Result<Overview, DbError> {
+pub fn gather(
+    conn: &Connection,
+    site: Option<&str>,
+    range: Range,
+    now: i64,
+) -> Result<Overview, DbError> {
     let w = range.window(now, db::first_ts(conn)?);
     let p = params![w.start, w.end, site];
     let totals = totals(conn, w.start, w.end, site)?;
@@ -218,13 +235,18 @@ pub fn gather(conn: &Connection, site: Option<&str>, range: Range, now: i64) -> 
     let mut people = vec![0i64; w.buckets];
     let mut machines = vec![0i64; w.buckets];
     let sql = "SELECT ts, agent_class = 'human' FROM requests WHERE ts >= ?4 AND ts < ?2 \
-         AND (?3 IS NULL OR site = ?3) AND COALESCE(kind, '') != 'asset'".to_string();
+         AND (?3 IS NULL OR site = ?3) AND COALESCE(kind, '') != 'asset'"
+        .to_string();
     {
         let mut stmt = conn.prepare_cached(&sql)?;
         let mut q = stmt.query(params![w.start, w.end, site, w.chart_start])?;
         while let Some(r) = q.next()? {
             if let Some(i) = w.slot(z(r, 0)) {
-                let target = if z(r, 1) == 1 { &mut people } else { &mut machines };
+                let target = if z(r, 1) == 1 {
+                    &mut people
+                } else {
+                    &mut machines
+                };
                 if let Some(slot) = target.get_mut(i) {
                     *slot += 1;
                 }
@@ -233,7 +255,9 @@ pub fn gather(conn: &Connection, site: Option<&str>, range: Range, now: i64) -> 
     }
     let series = TimeSeries {
         bucket_seconds: w.bucket / 1_000_000,
-        starts: (0..w.buckets).map(|i| w.bucket_start(i) / 1_000_000).collect(),
+        starts: (0..w.buckets)
+            .map(|i| w.bucket_start(i) / 1_000_000)
+            .collect(),
         people,
         machines,
     };
@@ -273,9 +297,10 @@ pub fn gather(conn: &Connection, site: Option<&str>, range: Range, now: i64) -> 
                 continue;
             };
             if let Some(card) = index.get(&name).and_then(|&k| sites.get_mut(k))
-                && let Some(v) = card.trend.get_mut(i) {
-                    *v += 1;
-                }
+                && let Some(v) = card.trend.get_mut(i)
+            {
+                *v += 1;
+            }
         }
     }
 
@@ -400,8 +425,12 @@ pub fn gather(conn: &Connection, site: Option<&str>, range: Range, now: i64) -> 
         *devices
             .entry(html::device(d.as_deref()).unwrap_or("unknown").to_string())
             .or_default() += c;
-        *browsers.entry(b.unwrap_or_else(|| "unknown".into())).or_default() += c;
-        *systems.entry(o.unwrap_or_else(|| "unknown".into())).or_default() += c;
+        *browsers
+            .entry(b.unwrap_or_else(|| "unknown".into()))
+            .or_default() += c;
+        *systems
+            .entry(o.unwrap_or_else(|| "unknown".into()))
+            .or_default() += c;
     }
     let sorted = |m: BTreeMap<String, i64>| {
         let mut v: Vec<Count> = m
@@ -448,13 +477,17 @@ pub fn gather(conn: &Connection, site: Option<&str>, range: Range, now: i64) -> 
         let vscope = "started_ts >= ?1 AND started_ts < ?2 AND site = ?3 AND agent_class = 'human'";
         out.entry_pages = Some(counts(
             conn,
-            &format!("SELECT entry_path, COUNT(*) FROM visits WHERE {vscope} GROUP BY 1 ORDER BY 2 DESC LIMIT 10"),
+            &format!(
+                "SELECT entry_path, COUNT(*) FROM visits WHERE {vscope} GROUP BY 1 ORDER BY 2 DESC LIMIT 10"
+            ),
             &w,
             site,
         )?);
         out.exit_pages = Some(counts(
             conn,
-            &format!("SELECT exit_path, COUNT(*) FROM visits WHERE {vscope} GROUP BY 1 ORDER BY 2 DESC LIMIT 10"),
+            &format!(
+                "SELECT exit_path, COUNT(*) FROM visits WHERE {vscope} GROUP BY 1 ORDER BY 2 DESC LIMIT 10"
+            ),
             &w,
             site,
         )?);
@@ -506,7 +539,7 @@ pub fn latest(conn: &Connection, site: Option<&str>, limit: i64) -> Result<Vec<A
     rows(
         conn,
         "SELECT id, ts, site, path, status, kind, agent_class, agent_name, browser, os, device, \
-         country, city, referer_host, visit_id, host FROM requests \
+         country, city, referer_host, visit_id, host, crawler_verdict, crawler_operator FROM requests \
          WHERE (?1 IS NULL OR site = ?1) AND COALESCE(kind, '') != 'asset' ORDER BY ts DESC LIMIT ?2",
         params![site, limit],
         |r| {
@@ -527,6 +560,8 @@ pub fn latest(conn: &Connection, site: Option<&str>, limit: i64) -> Result<Vec<A
                 referer_host: s(r, 13),
                 visit_id: s(r, 14),
                 host: s(r, 15),
+                crawler_verdict: s(r, 16),
+                crawler_operator: s(r, 17),
             })
         },
     )
@@ -608,7 +643,11 @@ struct Fetch {
 }
 
 /// How much of each audio, video or PDF file people actually received, per visit.
-fn media_progress(conn: &Connection, w: &Window, site: Option<&str>) -> Result<Vec<MediaProgress>, DbError> {
+fn media_progress(
+    conn: &Connection,
+    w: &Window,
+    site: Option<&str>,
+) -> Result<Vec<MediaProgress>, DbError> {
     let sql = format!(
         "SELECT path, COALESCE(visit_id, {PERSON}), range_header, status, resp_bytes, resp_completed, \
          json_extract(raw, '$.resp.headers') FROM requests WHERE {SCOPE} AND agent_class = 'human' \
@@ -634,12 +673,18 @@ fn media_progress(conn: &Connection, w: &Window, site: Option<&str>) -> Result<V
     for (path, fetches) in by_path {
         let mut size: Option<i64> = None;
         for f in &fetches {
-            let Some(h) = f.resp_headers.as_deref() else { continue };
-            let Ok(serde_json::Value::Array(pairs)) = serde_json::from_str::<serde_json::Value>(h) else {
+            let Some(h) = f.resp_headers.as_deref() else {
+                continue;
+            };
+            let Ok(serde_json::Value::Array(pairs)) = serde_json::from_str::<serde_json::Value>(h)
+            else {
                 continue;
             };
             for pair in pairs {
-                let (Some(k), Some(v)) = (pair.get(0).and_then(|v| v.as_str()), pair.get(1).and_then(|v| v.as_str())) else {
+                let (Some(k), Some(v)) = (
+                    pair.get(0).and_then(|v| v.as_str()),
+                    pair.get(1).and_then(|v| v.as_str()),
+                ) else {
                     continue;
                 };
                 if k.eq_ignore_ascii_case("content-range") {
@@ -668,7 +713,10 @@ fn media_progress(conn: &Connection, w: &Window, site: Option<&str>) -> Result<V
             };
             let end = start.saturating_add(f.bytes.max(0));
             furthest = furthest.max(end);
-            spans.entry(f.visit.as_str()).or_default().push((start, end));
+            spans
+                .entry(f.visit.as_str())
+                .or_default()
+                .push((start, end));
         }
         let size_known = size;
         let total = size.unwrap_or(furthest);
@@ -840,7 +888,9 @@ fn site_cards(o: &Overview, range: Range) -> String {
     if o.sites.is_empty() {
         return String::new();
     }
-    let mut h = String::from("<section class=\"card\"><h2>Sites</h2><p class=\"sub\">People and the pages they read; the line shows pages read over time.</p><div class=\"sites\">");
+    let mut h = String::from(
+        "<section class=\"card\"><h2>Sites</h2><p class=\"sub\">People and the pages they read; the line shows pages read over time.</p><div class=\"sites\">",
+    );
     for c in &o.sites {
         let _ = write!(
             h,
@@ -889,7 +939,11 @@ fn top_pages(o: &Overview, range: Range, one_site: bool) -> String {
     card(
         "Pages people read",
         "Most read first. Tap a page to see who read it.",
-        &bars(&items, "people", &format!("No pages were read {}.", range.phrase())),
+        &bars(
+            &items,
+            "people",
+            &format!("No pages were read {}.", range.phrase()),
+        ),
     )
 }
 
@@ -937,23 +991,33 @@ fn sources(o: &Overview, range: Range, site_q: &str) -> String {
         .iter()
         .map(|c| {
             let host = c.label.as_deref().unwrap_or("");
-            Item::new(esc(host), c.count)
-                .title(host)
-                .href(format!("/visits?kind=people&amp;range={}{site_q}&amp;from={}", range.key(), url(host)))
+            Item::new(esc(host), c.count).title(host).href(format!(
+                "/visits?kind=people&amp;range={}{site_q}&amp;from={}",
+                range.key(),
+                url(host)
+            ))
         })
         .collect();
     body.push_str("<h3>Sites that sent people</h3>");
-    body.push_str(&bars(&items, "people", "No other site sent anyone in this time."));
+    body.push_str(&bars(
+        &items,
+        "people",
+        "No other site sent anyone in this time.",
+    ));
     if !o.campaigns.is_empty() {
         body.push_str("<h3>Campaign tags</h3>");
         let items: Vec<Item> = o
             .campaigns
             .iter()
             .map(|c| {
-                let parts: Vec<&str> = [c.source.as_deref(), c.medium.as_deref(), c.campaign.as_deref()]
-                    .into_iter()
-                    .flatten()
-                    .collect();
+                let parts: Vec<&str> = [
+                    c.source.as_deref(),
+                    c.medium.as_deref(),
+                    c.campaign.as_deref(),
+                ]
+                .into_iter()
+                .flatten()
+                .collect();
                 Item::new(esc(&parts.join(" · ")), c.people)
             })
             .collect();
@@ -988,7 +1052,11 @@ fn places(o: &Overview, range: Range) -> String {
     body.push_str(&bars(&countries, "people", &empty_text));
     body.push_str("<h3>Cities</h3>");
     body.push_str(&bars(&cities, "people", "No city could be placed."));
-    card("Where people are", "Counted in people, from their network address.", &body)
+    card(
+        "Where people are",
+        "Counted in people, from where their network is.",
+        &body,
+    )
 }
 
 fn devices(o: &Overview, range: Range) -> String {
@@ -1009,7 +1077,11 @@ fn devices(o: &Overview, range: Range) -> String {
     };
     let total: i64 = o.devices.iter().map(|c| c.count).sum();
     if total == 0 {
-        return card("Devices", "", &empty(&format!("Nobody came {}.", range.phrase())));
+        return card(
+            "Devices",
+            "",
+            &empty(&format!("Nobody came {}.", range.phrase())),
+        );
     }
     let get = |k: &str| {
         o.devices
@@ -1041,19 +1113,21 @@ pub fn render_latest(items: &[Activity], now: i64) -> String {
     let mut h = String::from("<ul class=\"feed\">");
     for a in items {
         let path = a.path.as_deref().unwrap_or("(no path)");
-        let tag = html::tag(a.agent_class.as_deref(), a.agent_name.as_deref());
+        let tag = html::agent_tag(
+            a.agent_class.as_deref(),
+            a.agent_name.as_deref(),
+            a.crawler_verdict.as_deref(),
+            a.crawler_operator.as_deref(),
+        );
         let mut who: Vec<String> = Vec::new();
         if let Some(p) = html::place(a.country.as_deref(), None, a.city.as_deref()) {
             who.push(esc(&p));
         }
         if a.agent_class.as_deref() == Some("human") {
-            let dev: Vec<&str> = [
-                html::device(a.device.as_deref()),
-                a.browser.as_deref(),
-            ]
-            .into_iter()
-            .flatten()
-            .collect();
+            let dev: Vec<&str> = [html::device(a.device.as_deref()), a.browser.as_deref()]
+                .into_iter()
+                .flatten()
+                .collect();
             if !dev.is_empty() {
                 who.push(esc(&dev.join(", ")));
             }
@@ -1104,16 +1178,14 @@ fn card_live(src: &str, inner: &str) -> String {
 }
 
 fn files(o: &Overview, range: Range) -> String {
-    let Some(files) = &o.files else { return String::new() };
+    let Some(files) = &o.files else {
+        return String::new();
+    };
     let items: Vec<Item> = files
         .iter()
         .map(|f| {
             let path = f.path.as_deref().unwrap_or("");
-            let mut extra = format!(
-                "{} fetches · {} sent",
-                int(f.fetches),
-                fmt::bytes(f.bytes)
-            );
+            let mut extra = format!("{} fetches · {} sent", int(f.fetches), fmt::bytes(f.bytes));
             if f.abandoned > 0 {
                 let _ = write!(extra, " · {} stopped early", int(f.abandoned));
             }
@@ -1126,17 +1198,26 @@ fn files(o: &Overview, range: Range) -> String {
     card(
         "Files people downloaded",
         "Counted in people.",
-        &bars(&items, "people", &format!("No files were downloaded {}.", range.phrase())),
+        &bars(
+            &items,
+            "people",
+            &format!("No files were downloaded {}.", range.phrase()),
+        ),
     )
 }
 
 fn media(o: &Overview, range: Range) -> String {
-    let Some(media) = &o.media else { return String::new() };
+    let Some(media) = &o.media else {
+        return String::new();
+    };
     if media.is_empty() {
         return card(
             "How far people got",
             "For audio, video and PDF files: the share of each file actually delivered to each visit.",
-            &empty(&format!("No audio, video or PDF was fetched by people {}.", range.phrase())),
+            &empty(&format!(
+                "No audio, video or PDF was fetched by people {}.",
+                range.phrase()
+            )),
         );
     }
     let mut body = String::new();
@@ -1156,7 +1237,9 @@ fn media(o: &Overview, range: Range) -> String {
             fmt::pct(m.median_share, 1.0),
             m.size
                 .map(|s| format!(" of {}", fmt::bytes(s)))
-                .unwrap_or_else(|| " (file size unknown, measured against the furthest byte sent)".into()),
+                .unwrap_or_else(
+                    || " (file size unknown, measured against the furthest byte sent)".into()
+                ),
             chart::histogram(&bins, "people")
         );
     }
@@ -1229,20 +1312,22 @@ pub fn render(o: &Overview, range: Range, now: i64) -> String {
         None => ("Overview".to_string(), "/".to_string()),
     };
     let t = &o.totals;
-    let sub = if t.people + t.pages + t.ai_user + t.ai_search + t.ai_train + t.previews + t.other == 0 {
-        format!("No activity {}.", range.phrase())
-    } else {
-        format!(
-            "{} {} read {} {} {}.",
-            int(t.people),
-            if t.people == 1 { "person" } else { "people" },
-            int(t.pages),
-            if t.pages == 1 { "page" } else { "pages" },
-            range.phrase()
-        )
-    };
+    let sub =
+        if t.people + t.pages + t.ai_user + t.ai_search + t.ai_train + t.previews + t.other == 0 {
+            format!("No activity {}.", range.phrase())
+        } else {
+            format!(
+                "{} {} read {} {} {}.",
+                int(t.people),
+                if t.people == 1 { "person" } else { "people" },
+                int(t.pages),
+                if t.pages == 1 { "page" } else { "pages" },
+                range.phrase()
+            )
+        };
     h.push_str(&html::head(&title, &esc(&sub), Some((&base, range))));
     h.push_str(&render_tiles(o, range, &site_q));
+    h.push_str(&html::people_note());
     h.push_str(&render_chart(o, range));
     if !one {
         h.push_str(&site_cards(o, range));
@@ -1274,7 +1359,10 @@ mod tests {
     fn range_headers() {
         assert_eq!(parse_range("bytes=0-", None), Some((0, None)));
         assert_eq!(parse_range("bytes=100-199", None), Some((100, Some(199))));
-        assert_eq!(parse_range("bytes=-500", Some(1000)), Some((500, Some(999))));
+        assert_eq!(
+            parse_range("bytes=-500", Some(1000)),
+            Some((500, Some(999)))
+        );
         assert_eq!(parse_range("bytes=-500", None), None);
         assert_eq!(parse_range("bytes=5-1", None), None);
         assert_eq!(parse_range("items=0-1", None), None);

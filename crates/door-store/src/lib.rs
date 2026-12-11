@@ -297,9 +297,15 @@ mod tests {
 
         let key = Path::from(format!("{prefix}/conditional-{}", std::process::id()));
         let _ = store.delete(&key).await;
-        let create = || PutOptions { mode: PutMode::Create, ..PutOptions::default() };
+        let create = || PutOptions {
+            mode: PutMode::Create,
+            ..PutOptions::default()
+        };
 
-        let first = store.put_opts(&key, "one".into(), create()).await.expect("create-only put");
+        let first = store
+            .put_opts(&key, "one".into(), create())
+            .await
+            .expect("create-only put");
         let second = store.put_opts(&key, "two".into(), create()).await;
         assert!(
             matches!(second, Err(object_store::Error::AlreadyExists { .. })),
@@ -307,7 +313,10 @@ mod tests {
         );
 
         let swap = |e_tag: Option<String>| PutOptions {
-            mode: PutMode::Update(UpdateVersion { e_tag, version: None }),
+            mode: PutMode::Update(UpdateVersion {
+                e_tag,
+                version: None,
+            }),
             ..PutOptions::default()
         };
         let updated = store
@@ -319,7 +328,13 @@ mod tests {
             matches!(stale, Err(object_store::Error::Precondition { .. })),
             "compare-and-swap with a stale tag must be refused, got {stale:?}"
         );
-        let body = store.get(&key).await.expect("get").bytes().await.expect("body");
+        let body = store
+            .get(&key)
+            .await
+            .expect("get")
+            .bytes()
+            .await
+            .expect("body");
         assert_eq!(&body[..], b"three");
         assert!(updated.e_tag.is_some());
         store.delete(&key).await.expect("delete");

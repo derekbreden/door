@@ -938,6 +938,7 @@ dependencies = [
  "bytes",
  "clap",
  "door-acme",
+ "door-address",
  "door-analysis",
  "door-auth",
  "door-net",
@@ -948,6 +949,7 @@ dependencies = [
  "door-ui",
  "door-update",
  "door-wire",
+ "futures-util",
  "hex",
  "http",
  "http-body",
@@ -958,6 +960,7 @@ dependencies = [
  "rustls",
  "serde",
  "serde_json",
+ "time",
  "tokio",
  "tokio-rustls",
  "toml",
@@ -965,6 +968,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "uuid",
+ "zstd",
 ]
 
 [[package]]
@@ -994,6 +998,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "door-address"
+version = "0.1.0"
+dependencies = [
+ "door-record",
+ "futures-util",
+ "hex",
+ "object_store",
+ "reqwest",
+ "ring",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "door-analysis"
 version = "0.1.0"
 dependencies = [
@@ -1003,6 +1026,7 @@ dependencies = [
  "maxminddb",
  "object_store",
  "reqwest",
+ "ring",
  "rusqlite",
  "serde_json",
  "tempfile",

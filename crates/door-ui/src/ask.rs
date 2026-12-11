@@ -102,16 +102,25 @@ pub fn check(sql: &str) -> Result<&str, String> {
         return Err("Write a question first.".into());
     }
     if body.len() > MAX_SQL {
-        return Err(format!("That question is longer than {} characters.", int(MAX_SQL as i64)));
+        return Err(format!(
+            "That question is longer than {} characters.",
+            int(MAX_SQL as i64)
+        ));
     }
     let w = words(body);
     match w.first().map(String::as_str) {
         Some("SELECT" | "WITH" | "EXPLAIN" | "VALUES") => {}
-        _ => return Err("Only questions that read are allowed: start with SELECT, WITH or EXPLAIN.".into()),
+        _ => {
+            return Err(
+                "Only questions that read are allowed: start with SELECT, WITH or EXPLAIN.".into(),
+            );
+        }
     }
     for word in &w {
-        if matches!(word.as_str(), "ATTACH" | "DETACH" | "PRAGMA" | "VACUUM" | "LOAD_EXTENSION")
-            || word.starts_with("PRAGMA_")
+        if matches!(
+            word.as_str(),
+            "ATTACH" | "DETACH" | "PRAGMA" | "VACUUM" | "LOAD_EXTENSION"
+        ) || word.starts_with("PRAGMA_")
         {
             return Err(format!("{word} is not allowed here."));
         }
@@ -123,7 +132,9 @@ fn cell(v: ValueRef<'_>) -> Value {
     match v {
         ValueRef::Null => Value::Null,
         ValueRef::Integer(i) => Value::from(i),
-        ValueRef::Real(r) => serde_json::Number::from_f64(r).map(Value::Number).unwrap_or(Value::Null),
+        ValueRef::Real(r) => serde_json::Number::from_f64(r)
+            .map(Value::Number)
+            .unwrap_or(Value::Null),
         ValueRef::Text(t) => Value::String(String::from_utf8_lossy(t).into_owned()),
         ValueRef::Blob(b) => {
             let mut s = String::from("x'");
@@ -144,11 +155,15 @@ pub fn execute(conn: &Connection, sql: &str) -> Result<QueryResult, DbError> {
     let body = check(sql).map_err(DbError::Rejected)?;
     let started = Instant::now();
     let mut stmt = conn.prepare(body).map_err(|e| match e {
-        rusqlite::Error::MultipleStatement => DbError::Rejected("Only one statement at a time.".into()),
+        rusqlite::Error::MultipleStatement => {
+            DbError::Rejected("Only one statement at a time.".into())
+        }
         other => DbError::Sqlite(other),
     })?;
     if !stmt.readonly() {
-        return Err(DbError::Rejected("Only questions that read are allowed.".into()));
+        return Err(DbError::Rejected(
+            "Only questions that read are allowed.".into(),
+        ));
     }
     let columns: Vec<String> = stmt.column_names().map(|c| c.to_string()).collect();
     let width = columns.len();
@@ -186,9 +201,11 @@ fn notes() -> BTreeMap<String, String> {
         }
         if let Some((def, comment)) = t.split_once("--")
             && let Some(col) = def.split_whitespace().next()
-                && !col.is_empty() && !table.is_empty() {
-                    out.insert(format!("{table}.{col}"), comment.trim().to_string());
-                }
+            && !col.is_empty()
+            && !table.is_empty()
+        {
+            out.insert(format!("{table}.{col}"), comment.trim().to_string());
+        }
     }
     out
 }
@@ -218,7 +235,7 @@ pub fn layout(conn: &Connection) -> Result<Layout, DbError> {
     Ok(out)
 }
 
-pub const EXAMPLES: [(&str, &str); 7] = [
+pub const EXAMPLES: [(&str, &str); 8] = [
     (
         "Pages people read today",
         "SELECT site, path, COUNT(*) AS reads\nFROM requests\nWHERE agent_class = 'human' AND kind = 'page'\n  AND ts > (unixepoch() - 86400) * 1000000\nGROUP BY site, path\nORDER BY reads DESC\nLIMIT 20",
@@ -241,11 +258,15 @@ pub const EXAMPLES: [(&str, &str); 7] = [
     ),
     (
         "Networks sending probes",
-        "SELECT as_org, country, COUNT(*) AS tries, COUNT(DISTINCT ip) AS addresses\nFROM requests\nWHERE agent_class = 'probe'\nGROUP BY 1, 2\nORDER BY tries DESC\nLIMIT 25",
+        "SELECT as_org, country, COUNT(*) AS tries, COUNT(DISTINCT net) AS address_blocks\nFROM requests\nWHERE agent_class = 'probe'\nGROUP BY 1, 2\nORDER BY tries DESC\nLIMIT 25",
+    ),
+    (
+        "Crawler names used from addresses their operators don't list",
+        "SELECT agent_name, crawler_operator, COUNT(*) AS fetches,\n  COUNT(DISTINCT net) AS address_blocks, MAX(as_org) AS network\nFROM requests\nWHERE crawler_verdict = 'impostor'\nGROUP BY 1, 2\nORDER BY fetches DESC",
     ),
     (
         "People per day",
-        "SELECT day, COUNT(DISTINCT ip || ua) AS people\nFROM requests\nWHERE agent_class = 'human'\nGROUP BY day\nORDER BY day DESC\nLIMIT 60",
+        "-- visitor changes every day, so this counts each day on its own\nSELECT day, COUNT(DISTINCT visitor) AS people\nFROM requests\nWHERE agent_class = 'human'\nGROUP BY day\nORDER BY day DESC\nLIMIT 60",
     ),
 ];
 
@@ -258,7 +279,10 @@ fn render_result(r: &QueryResult) -> String {
         int(r.rows.len() as i64),
         if r.rows.len() == 1 { "row" } else { "rows" },
         if r.truncated {
-            format!(" — stopped at {}; add a LIMIT or narrow the question", int(ROW_CAP as i64))
+            format!(
+                " — stopped at {}; add a LIMIT or narrow the question",
+                int(ROW_CAP as i64)
+            )
         } else {
             String::new()
         },
@@ -274,7 +298,12 @@ fn render_result(r: &QueryResult) -> String {
             .rows
             .iter()
             .all(|row| matches!(row.get(i), Some(Value::Number(_) | Value::Null)));
-        let _ = write!(h, "<th{}>{}</th>", if numeric { " class=\"n\"" } else { "" }, esc(c));
+        let _ = write!(
+            h,
+            "<th{}>{}</th>",
+            if numeric { " class=\"n\"" } else { "" },
+            esc(c)
+        );
     }
     h.push_str("</tr>");
     for row in &r.rows {
@@ -284,7 +313,10 @@ fn render_result(r: &QueryResult) -> String {
             match v {
                 Value::Null => h.push_str("<td class=\"faint\">–</td>"),
                 Value::Number(n) => {
-                    let text = n.as_i64().map(|i| i.to_string()).unwrap_or_else(|| n.to_string());
+                    let text = n
+                        .as_i64()
+                        .map(|i| i.to_string())
+                        .unwrap_or_else(|| n.to_string());
                     let _ = write!(h, "<td class=\"n\">{}</td>", esc(&text));
                 }
                 Value::String(s) => {
@@ -296,9 +328,17 @@ fn render_result(r: &QueryResult) -> String {
                     };
                     let inner = match col {
                         "id" if s.len() >= 32 && s.len() <= 40 => {
-                            format!("<a class=\"mono\" href=\"/records/{}\">{}</a>", url(s), esc(&shown))
+                            format!(
+                                "<a class=\"mono\" href=\"/records/{}\">{}</a>",
+                                url(s),
+                                esc(&shown)
+                            )
                         }
-                        "visit_id" => format!("<a class=\"mono\" href=\"/visits/{}\">{}</a>", url(s), esc(&shown)),
+                        "visit_id" => format!(
+                            "<a class=\"mono\" href=\"/visits/{}\">{}</a>",
+                            url(s),
+                            esc(&shown)
+                        ),
                         _ => esc(&shown),
                     };
                     let _ = write!(h, "<td{title}>{inner}</td>");
@@ -323,18 +363,27 @@ pub fn render_answer(answer: Result<QueryResult, DbError>) -> String {
             "<div class=\"err\">That took longer than {} seconds, so it was stopped. Try narrowing it by time (<span class=\"mono\">ts &gt; …</span>) or adding a LIMIT.</div>",
             TIME_LIMIT.as_secs()
         ),
-        Err(DbError::Sqlite(e)) => format!("<div class=\"err\">SQLite says: {}</div>", esc(&e.to_string())),
+        Err(DbError::Sqlite(e)) => format!(
+            "<div class=\"err\">SQLite says: {}</div>",
+            esc(&e.to_string())
+        ),
         Err(other) => format!("<div class=\"err\">{}</div>", esc(&other.to_string())),
     }
 }
 
 /// The ask page. `answer` is the result of running `sql`, done separately under the
 /// question time limit.
-pub fn page(conn: &Connection, sql: Option<&str>, answer: Option<Result<QueryResult, DbError>>) -> Result<(String, String), DbError> {
+pub fn page(
+    conn: &Connection,
+    sql: Option<&str>,
+    answer: Option<Result<QueryResult, DbError>>,
+) -> Result<(String, String), DbError> {
     let mut h = String::from(
         "<div class=\"head\"><div><h1>Ask</h1><p>Ask the database anything in SQL. It only reads; \
          answers stop at 1,000 rows and 5 seconds. Times are unix microseconds — \
-         <span class=\"mono\">datetime(ts / 1000000, 'unixepoch')</span> makes them readable.</p></div></div>",
+         <span class=\"mono\">datetime(ts / 1000000, 'unixepoch')</span> makes them readable. \
+         No full address is stored: <span class=\"mono\">net</span> is the address block, and \
+         <span class=\"mono\">visitor</span> only ties together one day's requests.</p></div></div>",
     );
     let text = sql.unwrap_or("");
     let _ = write!(
@@ -371,7 +420,10 @@ pub fn page(conn: &Connection, sql: Option<&str>, answer: Option<Result<QueryRes
             cols.len()
         );
         for (c, ty) in cols {
-            let note = notes.get(&format!("{t}.{c}")).map(|n| format!("<div class=\"x\">{}</div>", esc(n))).unwrap_or_default();
+            let note = notes
+                .get(&format!("{t}.{c}"))
+                .map(|n| format!("<div class=\"x\">{}</div>", esc(n)))
+                .unwrap_or_default();
             let _ = write!(
                 lay,
                 "<li><div class=\"r\"><span class=\"k mono\">{}</span><span class=\"faint small\">{}</span></div>{note}</li>",
@@ -384,7 +436,11 @@ pub fn page(conn: &Connection, sql: Option<&str>, answer: Option<Result<QueryRes
     if lay.is_empty() {
         lay = empty("The database has no tables yet.");
     }
-    h.push_str(&card("Tables", "As they are in the database right now.", &lay));
+    h.push_str(&card(
+        "Tables",
+        "As they are in the database right now.",
+        &lay,
+    ));
     h.push_str("</div>");
     Ok(("Ask".into(), h))
 }
@@ -395,8 +451,10 @@ mod tests {
 
     fn conn() -> Connection {
         let c = Connection::open_in_memory().unwrap();
-        c.execute_batch("CREATE TABLE t (a INTEGER, b TEXT); INSERT INTO t VALUES (1, 'x'), (2, NULL);")
-            .unwrap();
+        c.execute_batch(
+            "CREATE TABLE t (a INTEGER, b TEXT); INSERT INTO t VALUES (1, 'x'), (2, NULL);",
+        )
+        .unwrap();
         c
     }
 
@@ -446,7 +504,9 @@ mod tests {
         let c = conn();
         let e = execute(&c, "WITH x AS (SELECT 1) DELETE FROM t").unwrap_err();
         assert!(matches!(e, DbError::Rejected(_)), "{e}");
-        let n: i64 = c.query_row("SELECT COUNT(*) FROM t", [], |r| r.get(0)).unwrap();
+        let n: i64 = c
+            .query_row("SELECT COUNT(*) FROM t", [], |r| r.get(0))
+            .unwrap();
         assert_eq!(n, 2);
     }
 
@@ -467,7 +527,15 @@ mod tests {
     fn results_are_typed() {
         let c = conn();
         let r = execute(&c, "SELECT a, b, 1.5 AS f, x'0102' AS bl FROM t ORDER BY a").unwrap();
-        assert_eq!(r.rows[0], vec![Value::from(1), Value::from("x"), Value::from(1.5), Value::from("x'0102'")]);
+        assert_eq!(
+            r.rows[0],
+            vec![
+                Value::from(1),
+                Value::from("x"),
+                Value::from(1.5),
+                Value::from("x'0102'")
+            ]
+        );
         assert_eq!(r.rows[1][1], Value::Null);
         assert!(!r.truncated);
     }
@@ -476,7 +544,10 @@ mod tests {
     fn time_limit_stops_runaway_queries() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("t.sqlite3");
-        Connection::open(&path).unwrap().execute_batch("CREATE TABLE t (a)").unwrap();
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch("CREATE TABLE t (a)")
+            .unwrap();
         let started = Instant::now();
         let e = db::with_deadline(&path, Duration::from_millis(300), |c| {
             execute(c, "WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n) SELECT COUNT(*) FROM n")
@@ -490,9 +561,13 @@ mod tests {
     fn connection_is_read_only_even_without_the_guard() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("t.sqlite3");
-        Connection::open(&path).unwrap().execute_batch("CREATE TABLE t (a)").unwrap();
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch("CREATE TABLE t (a)")
+            .unwrap();
         let r = db::with_deadline(&path, Duration::from_secs(2), |c| {
-            c.execute_batch("INSERT INTO t VALUES (1)").map_err(DbError::from)
+            c.execute_batch("INSERT INTO t VALUES (1)")
+                .map_err(DbError::from)
         });
         assert!(r.is_err());
     }
@@ -500,6 +575,9 @@ mod tests {
     #[test]
     fn schema_notes_are_found() {
         let n = notes();
-        assert!(n.get("requests.agent_class").is_some_and(|v| v.contains("ai_user")));
+        assert!(
+            n.get("requests.agent_class")
+                .is_some_and(|v| v.contains("ai_user"))
+        );
     }
 }

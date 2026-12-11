@@ -4,7 +4,8 @@
 //! computers from many places, AI agents of all three kinds, link previews, search engines,
 //! monitors, tools and probes, range requests against a video and an audiobook, abandoned
 //! downloads, connections that never sent a request, NULLs where real data has them, and a
-//! few hostile strings to prove escaping.
+//! few hostile strings to prove escaping. Like real records, nothing holds a full address: each
+//! client is an address block and a daily visitor stand-in, and some crawlers are impostors.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -128,41 +129,99 @@ const SITES: &[Site] = &[
         name: "shortbigwords",
         host: "shortbigwords.com",
         weight: 30,
-        pages: &[("/", 40), ("/books/moon-socks/", 25), ("/books/the-tiny-giant/", 18), ("/buy/", 12), ("/read-aloud/", 8), ("/about/", 5)],
+        pages: &[
+            ("/", 40),
+            ("/books/moon-socks/", 25),
+            ("/books/the-tiny-giant/", 18),
+            ("/buy/", 12),
+            ("/read-aloud/", 8),
+            ("/about/", 5),
+        ],
         files: &[
-            File { path: "/media/moon-socks-audiobook.m4a", content_type: "audio/mp4", size: 61_400_000, kind: "media" },
-            File { path: "/media/coloring-pages.pdf", content_type: "application/pdf", size: 4_200_000, kind: "download" },
+            File {
+                path: "/media/moon-socks-audiobook.m4a",
+                content_type: "audio/mp4",
+                size: 61_400_000,
+                kind: "media",
+            },
+            File {
+                path: "/media/coloring-pages.pdf",
+                content_type: "application/pdf",
+                size: 4_200_000,
+                kind: "download",
+            },
         ],
     },
     Site {
         name: "sleepylighthouse",
         host: "sleepylighthouse.com",
         weight: 18,
-        pages: &[("/", 45), ("/the-book/", 25), ("/trailer/", 18), ("/buy/", 12)],
-        files: &[File { path: "/media/trailer.mp4", content_type: "video/mp4", size: 48_000_000, kind: "media" }],
+        pages: &[
+            ("/", 45),
+            ("/the-book/", 25),
+            ("/trailer/", 18),
+            ("/buy/", 12),
+        ],
+        files: &[File {
+            path: "/media/trailer.mp4",
+            content_type: "video/mp4",
+            size: 48_000_000,
+            kind: "media",
+        }],
     },
     Site {
         name: "calipers",
         host: "calipers.dev",
         weight: 16,
-        pages: &[("/", 40), ("/specs/", 20), ("/order/", 14), ("/manual/", 10), ("/blog/2026-11-build-log/", 16)],
+        pages: &[
+            ("/", 40),
+            ("/specs/", 20),
+            ("/order/", 14),
+            ("/manual/", 10),
+            ("/blog/2026-11-build-log/", 16),
+        ],
         files: &[
-            File { path: "/downloads/calipers-manual.pdf", content_type: "application/pdf", size: 8_600_000, kind: "download" },
-            File { path: "/downloads/firmware-1.4.bin", content_type: "application/octet-stream", size: 1_200_000, kind: "download" },
+            File {
+                path: "/downloads/calipers-manual.pdf",
+                content_type: "application/pdf",
+                size: 8_600_000,
+                kind: "download",
+            },
+            File {
+                path: "/downloads/firmware-1.4.bin",
+                content_type: "application/octet-stream",
+                size: 1_200_000,
+                kind: "download",
+            },
         ],
     },
     Site {
         name: "door",
         host: "door.derekbreden.com",
         weight: 14,
-        pages: &[("/", 40), ("/docs/", 25), ("/docs/install/", 20), ("/releases/", 15)],
-        files: &[File { path: "/releases/door-0.1.0-x86_64-linux.tar.gz", content_type: "application/gzip", size: 9_800_000, kind: "download" }],
+        pages: &[
+            ("/", 40),
+            ("/docs/", 25),
+            ("/docs/install/", 20),
+            ("/releases/", 15),
+        ],
+        files: &[File {
+            path: "/releases/door-0.1.0-x86_64-linux.tar.gz",
+            content_type: "application/gzip",
+            size: 9_800_000,
+            kind: "download",
+        }],
     },
     Site {
         name: "derekbreden",
         host: "derekbreden.com",
         weight: 14,
-        pages: &[("/", 50), ("/projects/", 20), ("/writing/agent-work-is-hours/", 25), ("/contact/", 5)],
+        pages: &[
+            ("/", 50),
+            ("/projects/", 20),
+            ("/writing/agent-work-is-hours/", 25),
+            ("/contact/", 5),
+        ],
         files: &[],
     },
     Site {
@@ -204,37 +263,207 @@ const LINUX_SYN: &str = "mss,sok,ts,nop,ws";
 const WIN_SYN: &str = "mss,nop,ws,nop,nop,sok";
 
 const PROFILES: &[(Profile, u32)] = &[
-    (Profile { browser: "Safari", version: "18.1", os: "iOS", os_version: Some("18.1"), device: "mobile",
-        ua: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1",
-        ja4: SAFARI_JA4, ja3: "773906b0efdefa24a7f2b8eb6985bf37", h2: Some(SAFARI_H2), os_guess: "Mac OS X", ttl: 52, window: 65535, mss: 1380, options: APPLE_SYN, chromium: false }, 34),
-    (Profile { browser: "Chrome", version: "131.0.0.0", os: "Android", os_version: Some("14"), device: "mobile",
-        ua: "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
-        ja4: CHROME_JA4, ja3: "cd08e31494f9531f560d64c695473da9", h2: Some(CHROME_H2), os_guess: "Linux 2.2.x-3.x", ttl: 54, window: 65535, mss: 1400, options: LINUX_SYN, chromium: true }, 16),
-    (Profile { browser: "Safari", version: "18.1", os: "macOS", os_version: None, device: "desktop",
-        ua: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15",
-        ja4: SAFARI_JA4, ja3: "773906b0efdefa24a7f2b8eb6985bf37", h2: Some(SAFARI_H2), os_guess: "Mac OS X", ttl: 53, window: 65535, mss: 1460, options: APPLE_SYN, chromium: false }, 12),
-    (Profile { browser: "Chrome", version: "131.0.0.0", os: "macOS", os_version: None, device: "desktop",
-        ua: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-        ja4: CHROME_JA4, ja3: "cd08e31494f9531f560d64c695473da9", h2: Some(CHROME_H2), os_guess: "Mac OS X", ttl: 53, window: 65535, mss: 1460, options: APPLE_SYN, chromium: true }, 10),
-    (Profile { browser: "Chrome", version: "131.0.0.0", os: "Windows", os_version: None, device: "desktop",
-        ua: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-        ja4: CHROME_JA4, ja3: "cd08e31494f9531f560d64c695473da9", h2: Some(CHROME_H2), os_guess: "Windows NT kernel", ttl: 116, window: 64240, mss: 1460, options: WIN_SYN, chromium: true }, 10),
-    (Profile { browser: "Edge", version: "131.0.0.0", os: "Windows", os_version: None, device: "desktop",
-        ua: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0",
-        ja4: CHROME_JA4, ja3: "cd08e31494f9531f560d64c695473da9", h2: Some(CHROME_H2), os_guess: "Windows NT kernel", ttl: 115, window: 64240, mss: 1460, options: WIN_SYN, chromium: true }, 5),
-    (Profile { browser: "Firefox", version: "133.0", os: "Windows", os_version: None, device: "desktop",
-        ua: "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0",
-        ja4: FIREFOX_JA4, ja3: "b5001237acdf006056b409cc433726b0", h2: Some(FIREFOX_H2), os_guess: "Windows NT kernel", ttl: 116, window: 64240, mss: 1460, options: WIN_SYN, chromium: false }, 4),
-    (Profile { browser: "Safari", version: "18.1", os: "iPadOS", os_version: Some("18.1"), device: "tablet",
-        ua: "Mozilla/5.0 (iPad; CPU OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1",
-        ja4: SAFARI_JA4, ja3: "773906b0efdefa24a7f2b8eb6985bf37", h2: Some(SAFARI_H2), os_guess: "Mac OS X", ttl: 52, window: 65535, mss: 1380, options: APPLE_SYN, chromium: false }, 5),
-    (Profile { browser: "Firefox", version: "133.0", os: "Linux", os_version: None, device: "desktop",
-        ua: "Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0",
-        ja4: FIREFOX_JA4, ja3: "b5001237acdf006056b409cc433726b0", h2: Some(FIREFOX_H2), os_guess: "Linux 2.2.x-3.x", ttl: 55, window: 64240, mss: 1460, options: LINUX_SYN, chromium: false }, 2),
+    (
+        Profile {
+            browser: "Safari",
+            version: "18.1",
+            os: "iOS",
+            os_version: Some("18.1"),
+            device: "mobile",
+            ua: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1",
+            ja4: SAFARI_JA4,
+            ja3: "773906b0efdefa24a7f2b8eb6985bf37",
+            h2: Some(SAFARI_H2),
+            os_guess: "Mac OS X",
+            ttl: 52,
+            window: 65535,
+            mss: 1380,
+            options: APPLE_SYN,
+            chromium: false,
+        },
+        34,
+    ),
+    (
+        Profile {
+            browser: "Chrome",
+            version: "131.0.0.0",
+            os: "Android",
+            os_version: Some("14"),
+            device: "mobile",
+            ua: "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
+            ja4: CHROME_JA4,
+            ja3: "cd08e31494f9531f560d64c695473da9",
+            h2: Some(CHROME_H2),
+            os_guess: "Linux 2.2.x-3.x",
+            ttl: 54,
+            window: 65535,
+            mss: 1400,
+            options: LINUX_SYN,
+            chromium: true,
+        },
+        16,
+    ),
+    (
+        Profile {
+            browser: "Safari",
+            version: "18.1",
+            os: "macOS",
+            os_version: None,
+            device: "desktop",
+            ua: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15",
+            ja4: SAFARI_JA4,
+            ja3: "773906b0efdefa24a7f2b8eb6985bf37",
+            h2: Some(SAFARI_H2),
+            os_guess: "Mac OS X",
+            ttl: 53,
+            window: 65535,
+            mss: 1460,
+            options: APPLE_SYN,
+            chromium: false,
+        },
+        12,
+    ),
+    (
+        Profile {
+            browser: "Chrome",
+            version: "131.0.0.0",
+            os: "macOS",
+            os_version: None,
+            device: "desktop",
+            ua: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+            ja4: CHROME_JA4,
+            ja3: "cd08e31494f9531f560d64c695473da9",
+            h2: Some(CHROME_H2),
+            os_guess: "Mac OS X",
+            ttl: 53,
+            window: 65535,
+            mss: 1460,
+            options: APPLE_SYN,
+            chromium: true,
+        },
+        10,
+    ),
+    (
+        Profile {
+            browser: "Chrome",
+            version: "131.0.0.0",
+            os: "Windows",
+            os_version: None,
+            device: "desktop",
+            ua: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+            ja4: CHROME_JA4,
+            ja3: "cd08e31494f9531f560d64c695473da9",
+            h2: Some(CHROME_H2),
+            os_guess: "Windows NT kernel",
+            ttl: 116,
+            window: 64240,
+            mss: 1460,
+            options: WIN_SYN,
+            chromium: true,
+        },
+        10,
+    ),
+    (
+        Profile {
+            browser: "Edge",
+            version: "131.0.0.0",
+            os: "Windows",
+            os_version: None,
+            device: "desktop",
+            ua: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0",
+            ja4: CHROME_JA4,
+            ja3: "cd08e31494f9531f560d64c695473da9",
+            h2: Some(CHROME_H2),
+            os_guess: "Windows NT kernel",
+            ttl: 115,
+            window: 64240,
+            mss: 1460,
+            options: WIN_SYN,
+            chromium: true,
+        },
+        5,
+    ),
+    (
+        Profile {
+            browser: "Firefox",
+            version: "133.0",
+            os: "Windows",
+            os_version: None,
+            device: "desktop",
+            ua: "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0",
+            ja4: FIREFOX_JA4,
+            ja3: "b5001237acdf006056b409cc433726b0",
+            h2: Some(FIREFOX_H2),
+            os_guess: "Windows NT kernel",
+            ttl: 116,
+            window: 64240,
+            mss: 1460,
+            options: WIN_SYN,
+            chromium: false,
+        },
+        4,
+    ),
+    (
+        Profile {
+            browser: "Safari",
+            version: "18.1",
+            os: "iPadOS",
+            os_version: Some("18.1"),
+            device: "tablet",
+            ua: "Mozilla/5.0 (iPad; CPU OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1",
+            ja4: SAFARI_JA4,
+            ja3: "773906b0efdefa24a7f2b8eb6985bf37",
+            h2: Some(SAFARI_H2),
+            os_guess: "Mac OS X",
+            ttl: 52,
+            window: 65535,
+            mss: 1380,
+            options: APPLE_SYN,
+            chromium: false,
+        },
+        5,
+    ),
+    (
+        Profile {
+            browser: "Firefox",
+            version: "133.0",
+            os: "Linux",
+            os_version: None,
+            device: "desktop",
+            ua: "Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0",
+            ja4: FIREFOX_JA4,
+            ja3: "b5001237acdf006056b409cc433726b0",
+            h2: Some(FIREFOX_H2),
+            os_guess: "Linux 2.2.x-3.x",
+            ttl: 55,
+            window: 64240,
+            mss: 1460,
+            options: LINUX_SYN,
+            chromium: false,
+        },
+        2,
+    ),
     // A scraper dressed as Windows Chrome whose packets come from Linux.
-    (Profile { browser: "Chrome", version: "120.0.0.0", os: "Windows", os_version: None, device: "desktop",
-        ua: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-        ja4: "t13d1311h2_e8f1e7e78f70_d339722ba4af", ja3: "3fed133de60c35724739b913924b6c24", h2: Some("1:65536;3:1000;4:6291456|15663105|0"), os_guess: "Linux 2.2.x-3.x", ttl: 49, window: 29200, mss: 1460, options: LINUX_SYN, chromium: true }, 2),
+    (
+        Profile {
+            browser: "Chrome",
+            version: "120.0.0.0",
+            os: "Windows",
+            os_version: None,
+            device: "desktop",
+            ua: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+            ja4: "t13d1311h2_e8f1e7e78f70_d339722ba4af",
+            ja3: "3fed133de60c35724739b913924b6c24",
+            h2: Some("1:65536;3:1000;4:6291456|15663105|0"),
+            os_guess: "Linux 2.2.x-3.x",
+            ttl: 49,
+            window: 29200,
+            mss: 1460,
+            options: LINUX_SYN,
+            chromium: true,
+        },
+        2,
+    ),
 ];
 
 #[derive(Clone, Copy)]
@@ -255,25 +484,348 @@ struct Place {
 }
 
 const PLACES: &[(Place, u32)] = &[
-    (Place { country: "US", region: Some("Nebraska"), city: Some("Omaha"), lat: 41.26, lon: -95.94, tz: "America/Chicago", continent: "NA", asn: 7922, org: "Comcast Cable", net: "residential", prefix: "73.12", rtt_ms: 28, lang: "en-US,en;q=0.9" }, 12),
-    (Place { country: "US", region: Some("Nebraska"), city: Some("Lincoln"), lat: 40.81, lon: -96.70, tz: "America/Chicago", continent: "NA", asn: 21928, org: "T-Mobile USA", net: "mobile", prefix: "172.58", rtt_ms: 46, lang: "en-US,en;q=0.9" }, 8),
-    (Place { country: "US", region: Some("Texas"), city: Some("Austin"), lat: 30.27, lon: -97.74, tz: "America/Chicago", continent: "NA", asn: 11427, org: "Charter Communications", net: "residential", prefix: "70.112", rtt_ms: 34, lang: "en-US,en;q=0.9" }, 9),
-    (Place { country: "US", region: Some("New York"), city: Some("Brooklyn"), lat: 40.65, lon: -73.95, tz: "America/New_York", continent: "NA", asn: 701, org: "Verizon Fios", net: "residential", prefix: "100.2", rtt_ms: 38, lang: "en-US,en;q=0.9" }, 8),
-    (Place { country: "US", region: Some("Washington"), city: Some("Seattle"), lat: 47.61, lon: -122.33, tz: "America/Los_Angeles", continent: "NA", asn: 7018, org: "AT&T Services", net: "residential", prefix: "107.77", rtt_ms: 52, lang: "en-US,en;q=0.9" }, 6),
-    (Place { country: "US", region: Some("Illinois"), city: Some("Chicago"), lat: 41.88, lon: -87.63, tz: "America/Chicago", continent: "NA", asn: 6167, org: "Verizon Wireless", net: "mobile", prefix: "174.204", rtt_ms: 41, lang: "en-US,en;q=0.9" }, 6),
-    (Place { country: "US", region: None, city: None, lat: 37.75, lon: -97.82, tz: "America/Chicago", continent: "NA", asn: 7922, org: "Comcast Cable", net: "residential", prefix: "98.40", rtt_ms: 40, lang: "en-US,en;q=0.9" }, 4),
-    (Place { country: "CA", region: Some("Ontario"), city: Some("Toronto"), lat: 43.65, lon: -79.38, tz: "America/Toronto", continent: "NA", asn: 812, org: "Rogers Communications", net: "residential", prefix: "99.230", rtt_ms: 44, lang: "en-CA,en;q=0.9,fr-CA;q=0.8" }, 5),
-    (Place { country: "GB", region: Some("England"), city: Some("London"), lat: 51.51, lon: -0.13, tz: "Europe/London", continent: "EU", asn: 2856, org: "British Telecommunications", net: "residential", prefix: "86.150", rtt_ms: 96, lang: "en-GB,en;q=0.9" }, 7),
-    (Place { country: "DE", region: Some("Berlin"), city: Some("Berlin"), lat: 52.52, lon: 13.40, tz: "Europe/Berlin", continent: "EU", asn: 3320, org: "Deutsche Telekom", net: "residential", prefix: "91.64", rtt_ms: 108, lang: "de-DE,de;q=0.9,en;q=0.8" }, 5),
-    (Place { country: "NL", region: Some("North Holland"), city: Some("Amsterdam"), lat: 52.37, lon: 4.90, tz: "Europe/Amsterdam", continent: "EU", asn: 1136, org: "KPN", net: "residential", prefix: "145.53", rtt_ms: 102, lang: "nl-NL,nl;q=0.9,en;q=0.8" }, 3),
-    (Place { country: "FR", region: Some("Auvergne-Rhône-Alpes"), city: Some("Lyon"), lat: 45.76, lon: 4.84, tz: "Europe/Paris", continent: "EU", asn: 3215, org: "Orange", net: "mobile", prefix: "90.110", rtt_ms: 112, lang: "fr-FR,fr;q=0.9,en;q=0.7" }, 3),
-    (Place { country: "AU", region: Some("Victoria"), city: Some("Melbourne"), lat: -37.81, lon: 144.96, tz: "Australia/Melbourne", continent: "OC", asn: 1221, org: "Telstra", net: "residential", prefix: "101.160", rtt_ms: 196, lang: "en-AU,en;q=0.9" }, 4),
-    (Place { country: "NZ", region: Some("Auckland"), city: Some("Auckland"), lat: -36.85, lon: 174.76, tz: "Pacific/Auckland", continent: "OC", asn: 9500, org: "One New Zealand", net: "mobile", prefix: "121.98", rtt_ms: 182, lang: "en-NZ,en;q=0.9" }, 1),
-    (Place { country: "IN", region: Some("Karnataka"), city: Some("Bengaluru"), lat: 12.97, lon: 77.59, tz: "Asia/Kolkata", continent: "AS", asn: 55836, org: "Reliance Jio", net: "mobile", prefix: "49.36", rtt_ms: 232, lang: "en-IN,en;q=0.9,hi;q=0.8" }, 4),
-    (Place { country: "JP", region: Some("Tokyo"), city: Some("Tokyo"), lat: 35.68, lon: 139.69, tz: "Asia/Tokyo", continent: "AS", asn: 2516, org: "KDDI", net: "residential", prefix: "106.72", rtt_ms: 142, lang: "ja-JP,ja;q=0.9" }, 3),
-    (Place { country: "BR", region: Some("São Paulo"), city: Some("São Paulo"), lat: -23.55, lon: -46.63, tz: "America/Sao_Paulo", continent: "SA", asn: 28573, org: "Claro NXT", net: "residential", prefix: "177.33", rtt_ms: 151, lang: "pt-BR,pt;q=0.9,en;q=0.8" }, 3),
-    (Place { country: "IE", region: Some("Leinster"), city: Some("Dublin"), lat: 53.35, lon: -6.26, tz: "Europe/Dublin", continent: "EU", asn: 2110, org: "Eir", net: "residential", prefix: "86.40", rtt_ms: 92, lang: "en-IE,en;q=0.9" }, 2),
-    (Place { country: "US", region: Some("Virginia"), city: Some("Ashburn"), lat: 39.04, lon: -77.49, tz: "America/New_York", continent: "NA", asn: 16509, org: "Amazon.com", net: "hosting", prefix: "3.80", rtt_ms: 30, lang: "en-US,en;q=0.9" }, 2),
+    (
+        Place {
+            country: "US",
+            region: Some("Nebraska"),
+            city: Some("Omaha"),
+            lat: 41.26,
+            lon: -95.94,
+            tz: "America/Chicago",
+            continent: "NA",
+            asn: 7922,
+            org: "Comcast Cable",
+            net: "residential",
+            prefix: "73.12",
+            rtt_ms: 28,
+            lang: "en-US,en;q=0.9",
+        },
+        12,
+    ),
+    (
+        Place {
+            country: "US",
+            region: Some("Nebraska"),
+            city: Some("Lincoln"),
+            lat: 40.81,
+            lon: -96.70,
+            tz: "America/Chicago",
+            continent: "NA",
+            asn: 21928,
+            org: "T-Mobile USA",
+            net: "mobile",
+            prefix: "172.58",
+            rtt_ms: 46,
+            lang: "en-US,en;q=0.9",
+        },
+        8,
+    ),
+    (
+        Place {
+            country: "US",
+            region: Some("Texas"),
+            city: Some("Austin"),
+            lat: 30.27,
+            lon: -97.74,
+            tz: "America/Chicago",
+            continent: "NA",
+            asn: 11427,
+            org: "Charter Communications",
+            net: "residential",
+            prefix: "70.112",
+            rtt_ms: 34,
+            lang: "en-US,en;q=0.9",
+        },
+        9,
+    ),
+    (
+        Place {
+            country: "US",
+            region: Some("New York"),
+            city: Some("Brooklyn"),
+            lat: 40.65,
+            lon: -73.95,
+            tz: "America/New_York",
+            continent: "NA",
+            asn: 701,
+            org: "Verizon Fios",
+            net: "residential",
+            prefix: "100.2",
+            rtt_ms: 38,
+            lang: "en-US,en;q=0.9",
+        },
+        8,
+    ),
+    (
+        Place {
+            country: "US",
+            region: Some("Washington"),
+            city: Some("Seattle"),
+            lat: 47.61,
+            lon: -122.33,
+            tz: "America/Los_Angeles",
+            continent: "NA",
+            asn: 7018,
+            org: "AT&T Services",
+            net: "residential",
+            prefix: "107.77",
+            rtt_ms: 52,
+            lang: "en-US,en;q=0.9",
+        },
+        6,
+    ),
+    (
+        Place {
+            country: "US",
+            region: Some("Illinois"),
+            city: Some("Chicago"),
+            lat: 41.88,
+            lon: -87.63,
+            tz: "America/Chicago",
+            continent: "NA",
+            asn: 6167,
+            org: "Verizon Wireless",
+            net: "mobile",
+            prefix: "174.204",
+            rtt_ms: 41,
+            lang: "en-US,en;q=0.9",
+        },
+        6,
+    ),
+    (
+        Place {
+            country: "US",
+            region: None,
+            city: None,
+            lat: 37.75,
+            lon: -97.82,
+            tz: "America/Chicago",
+            continent: "NA",
+            asn: 7922,
+            org: "Comcast Cable",
+            net: "residential",
+            prefix: "98.40",
+            rtt_ms: 40,
+            lang: "en-US,en;q=0.9",
+        },
+        4,
+    ),
+    (
+        Place {
+            country: "CA",
+            region: Some("Ontario"),
+            city: Some("Toronto"),
+            lat: 43.65,
+            lon: -79.38,
+            tz: "America/Toronto",
+            continent: "NA",
+            asn: 812,
+            org: "Rogers Communications",
+            net: "residential",
+            prefix: "99.230",
+            rtt_ms: 44,
+            lang: "en-CA,en;q=0.9,fr-CA;q=0.8",
+        },
+        5,
+    ),
+    (
+        Place {
+            country: "GB",
+            region: Some("England"),
+            city: Some("London"),
+            lat: 51.51,
+            lon: -0.13,
+            tz: "Europe/London",
+            continent: "EU",
+            asn: 2856,
+            org: "British Telecommunications",
+            net: "residential",
+            prefix: "86.150",
+            rtt_ms: 96,
+            lang: "en-GB,en;q=0.9",
+        },
+        7,
+    ),
+    (
+        Place {
+            country: "DE",
+            region: Some("Berlin"),
+            city: Some("Berlin"),
+            lat: 52.52,
+            lon: 13.40,
+            tz: "Europe/Berlin",
+            continent: "EU",
+            asn: 3320,
+            org: "Deutsche Telekom",
+            net: "residential",
+            prefix: "91.64",
+            rtt_ms: 108,
+            lang: "de-DE,de;q=0.9,en;q=0.8",
+        },
+        5,
+    ),
+    (
+        Place {
+            country: "NL",
+            region: Some("North Holland"),
+            city: Some("Amsterdam"),
+            lat: 52.37,
+            lon: 4.90,
+            tz: "Europe/Amsterdam",
+            continent: "EU",
+            asn: 1136,
+            org: "KPN",
+            net: "residential",
+            prefix: "145.53",
+            rtt_ms: 102,
+            lang: "nl-NL,nl;q=0.9,en;q=0.8",
+        },
+        3,
+    ),
+    (
+        Place {
+            country: "FR",
+            region: Some("Auvergne-Rhône-Alpes"),
+            city: Some("Lyon"),
+            lat: 45.76,
+            lon: 4.84,
+            tz: "Europe/Paris",
+            continent: "EU",
+            asn: 3215,
+            org: "Orange",
+            net: "mobile",
+            prefix: "90.110",
+            rtt_ms: 112,
+            lang: "fr-FR,fr;q=0.9,en;q=0.7",
+        },
+        3,
+    ),
+    (
+        Place {
+            country: "AU",
+            region: Some("Victoria"),
+            city: Some("Melbourne"),
+            lat: -37.81,
+            lon: 144.96,
+            tz: "Australia/Melbourne",
+            continent: "OC",
+            asn: 1221,
+            org: "Telstra",
+            net: "residential",
+            prefix: "101.160",
+            rtt_ms: 196,
+            lang: "en-AU,en;q=0.9",
+        },
+        4,
+    ),
+    (
+        Place {
+            country: "NZ",
+            region: Some("Auckland"),
+            city: Some("Auckland"),
+            lat: -36.85,
+            lon: 174.76,
+            tz: "Pacific/Auckland",
+            continent: "OC",
+            asn: 9500,
+            org: "One New Zealand",
+            net: "mobile",
+            prefix: "121.98",
+            rtt_ms: 182,
+            lang: "en-NZ,en;q=0.9",
+        },
+        1,
+    ),
+    (
+        Place {
+            country: "IN",
+            region: Some("Karnataka"),
+            city: Some("Bengaluru"),
+            lat: 12.97,
+            lon: 77.59,
+            tz: "Asia/Kolkata",
+            continent: "AS",
+            asn: 55836,
+            org: "Reliance Jio",
+            net: "mobile",
+            prefix: "49.36",
+            rtt_ms: 232,
+            lang: "en-IN,en;q=0.9,hi;q=0.8",
+        },
+        4,
+    ),
+    (
+        Place {
+            country: "JP",
+            region: Some("Tokyo"),
+            city: Some("Tokyo"),
+            lat: 35.68,
+            lon: 139.69,
+            tz: "Asia/Tokyo",
+            continent: "AS",
+            asn: 2516,
+            org: "KDDI",
+            net: "residential",
+            prefix: "106.72",
+            rtt_ms: 142,
+            lang: "ja-JP,ja;q=0.9",
+        },
+        3,
+    ),
+    (
+        Place {
+            country: "BR",
+            region: Some("São Paulo"),
+            city: Some("São Paulo"),
+            lat: -23.55,
+            lon: -46.63,
+            tz: "America/Sao_Paulo",
+            continent: "SA",
+            asn: 28573,
+            org: "Claro NXT",
+            net: "residential",
+            prefix: "177.33",
+            rtt_ms: 151,
+            lang: "pt-BR,pt;q=0.9,en;q=0.8",
+        },
+        3,
+    ),
+    (
+        Place {
+            country: "IE",
+            region: Some("Leinster"),
+            city: Some("Dublin"),
+            lat: 53.35,
+            lon: -6.26,
+            tz: "Europe/Dublin",
+            continent: "EU",
+            asn: 2110,
+            org: "Eir",
+            net: "residential",
+            prefix: "86.40",
+            rtt_ms: 92,
+            lang: "en-IE,en;q=0.9",
+        },
+        2,
+    ),
+    (
+        Place {
+            country: "US",
+            region: Some("Virginia"),
+            city: Some("Ashburn"),
+            lat: 39.04,
+            lon: -77.49,
+            tz: "America/New_York",
+            continent: "NA",
+            asn: 16509,
+            org: "Amazon.com",
+            net: "hosting",
+            prefix: "3.80",
+            rtt_ms: 30,
+            lang: "en-US,en;q=0.9",
+        },
+        2,
+    ),
 ];
 
 /// (host, full referer, referer_kind, sec-fetch-site).
@@ -282,19 +834,110 @@ type Referrer = (&'static str, &'static str, &'static str, &'static str);
 /// Referrers with weights. An empty host means typed or bookmarked.
 const REFERRERS: &[(Referrer, u32)] = &[
     (("", "", "", "none"), 30),
-    (("www.google.com", "https://www.google.com/", "search", "cross-site"), 22),
-    (("duckduckgo.com", "https://duckduckgo.com/", "search", "cross-site"), 4),
-    (("www.bing.com", "https://www.bing.com/", "search", "cross-site"), 2),
-    (("l.instagram.com", "https://l.instagram.com/", "social", "cross-site"), 9),
-    (("m.facebook.com", "https://m.facebook.com/", "social", "cross-site"), 5),
-    (("news.ycombinator.com", "https://news.ycombinator.com/item?id=42345678", "social", "cross-site"), 5),
-    (("www.reddit.com", "https://www.reddit.com/r/picturebooks/comments/1h2k3l/", "social", "cross-site"), 4),
-    (("github.com", "https://github.com/derekbreden/door", "other", "cross-site"), 4),
-    (("chatgpt.com", "https://chatgpt.com/", "ai", "cross-site"), 4),
-    (("www.perplexity.ai", "https://www.perplexity.ai/", "ai", "cross-site"), 2),
-    (("mail.google.com", "https://mail.google.com/", "email", "cross-site"), 3),
+    (
+        (
+            "www.google.com",
+            "https://www.google.com/",
+            "search",
+            "cross-site",
+        ),
+        22,
+    ),
+    (
+        (
+            "duckduckgo.com",
+            "https://duckduckgo.com/",
+            "search",
+            "cross-site",
+        ),
+        4,
+    ),
+    (
+        (
+            "www.bing.com",
+            "https://www.bing.com/",
+            "search",
+            "cross-site",
+        ),
+        2,
+    ),
+    (
+        (
+            "l.instagram.com",
+            "https://l.instagram.com/",
+            "social",
+            "cross-site",
+        ),
+        9,
+    ),
+    (
+        (
+            "m.facebook.com",
+            "https://m.facebook.com/",
+            "social",
+            "cross-site",
+        ),
+        5,
+    ),
+    (
+        (
+            "news.ycombinator.com",
+            "https://news.ycombinator.com/item?id=42345678",
+            "social",
+            "cross-site",
+        ),
+        5,
+    ),
+    (
+        (
+            "www.reddit.com",
+            "https://www.reddit.com/r/picturebooks/comments/1h2k3l/",
+            "social",
+            "cross-site",
+        ),
+        4,
+    ),
+    (
+        (
+            "github.com",
+            "https://github.com/derekbreden/door",
+            "other",
+            "cross-site",
+        ),
+        4,
+    ),
+    (
+        ("chatgpt.com", "https://chatgpt.com/", "ai", "cross-site"),
+        4,
+    ),
+    (
+        (
+            "www.perplexity.ai",
+            "https://www.perplexity.ai/",
+            "ai",
+            "cross-site",
+        ),
+        2,
+    ),
+    (
+        (
+            "mail.google.com",
+            "https://mail.google.com/",
+            "email",
+            "cross-site",
+        ),
+        3,
+    ),
     (("t.co", "https://t.co/", "social", "cross-site"), 2),
-    (("www.goodreads.com", "https://www.goodreads.com/book/show/123456", "other", "cross-site"), 2),
+    (
+        (
+            "www.goodreads.com",
+            "https://www.goodreads.com/book/show/123456",
+            "other",
+            "cross-site",
+        ),
+        2,
+    ),
 ];
 
 struct Agent {
@@ -308,6 +951,8 @@ struct Agent {
     ja4: &'static str,
     http: &'static str,
     weight: u32,
+    /// (operator, verdict) for a crawler whose operator publishes the addresses it crawls from.
+    crawler: Option<(&'static str, &'static str)>,
 }
 
 const GO_JA4: &str = "t13d1312h2_f57a46bbacb6_e7c285222651";
@@ -316,31 +961,358 @@ const CURL_JA4: &str = "t13d3112h2_e8f1e7e78f70_6bebaf5329ac";
 const NODE_JA4: &str = "t13d5911h1_a33745022dd6_1f22a2ca17c4";
 
 const AGENTS: &[Agent] = &[
-    Agent { class: "ai_user", name: "ChatGPT-User", ua: "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; ChatGPT-User/1.0; +https://openai.com/bot", org: "Microsoft Corporation", asn: 8075, country: "US", prefix: "20.171", ja4: CURL_JA4, http: "HTTP/1.1", weight: 14 },
-    Agent { class: "ai_user", name: "Claude-User", ua: "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; Claude-User/1.0; +Claude-User@anthropic.com)", org: "Google LLC", asn: 396982, country: "US", prefix: "34.162", ja4: NODE_JA4, http: "HTTP/1.1", weight: 7 },
-    Agent { class: "ai_user", name: "Perplexity-User", ua: "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; Perplexity-User/1.0; +https://perplexity.ai/perplexity-user)", org: "Amazon.com", asn: 16509, country: "US", prefix: "44.221", ja4: PY_JA4, http: "HTTP/1.1", weight: 5 },
-    Agent { class: "ai_search", name: "OAI-SearchBot", ua: "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; OAI-SearchBot/1.0; +https://openai.com/searchbot", org: "Microsoft Corporation", asn: 8075, country: "US", prefix: "20.42", ja4: CURL_JA4, http: "HTTP/1.1", weight: 8 },
-    Agent { class: "ai_search", name: "Claude-SearchBot", ua: "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; Claude-SearchBot/1.0; +Claude-SearchBot@anthropic.com)", org: "Google LLC", asn: 396982, country: "US", prefix: "34.82", ja4: NODE_JA4, http: "HTTP/1.1", weight: 5 },
-    Agent { class: "ai_search", name: "PerplexityBot", ua: "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; PerplexityBot/1.0; +https://perplexity.ai/perplexitybot)", org: "Amazon.com", asn: 16509, country: "US", prefix: "54.90", ja4: PY_JA4, http: "HTTP/1.1", weight: 4 },
-    Agent { class: "ai_train", name: "GPTBot", ua: "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; GPTBot/1.2; +https://openai.com/gptbot", org: "Microsoft Corporation", asn: 8075, country: "US", prefix: "52.230", ja4: CURL_JA4, http: "HTTP/1.1", weight: 16 },
-    Agent { class: "ai_train", name: "ClaudeBot", ua: "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; ClaudeBot/1.0; +claudebot@anthropic.com)", org: "Amazon.com", asn: 16509, country: "US", prefix: "3.12", ja4: NODE_JA4, http: "HTTP/1.1", weight: 14 },
-    Agent { class: "ai_train", name: "CCBot", ua: "CCBot/2.0 (https://commoncrawl.org/faq/)", org: "Amazon.com", asn: 16509, country: "US", prefix: "18.97", ja4: GO_JA4, http: "HTTP/1.1", weight: 6 },
-    Agent { class: "ai_train", name: "Bytespider", ua: "Mozilla/5.0 (Linux; Android 5.0) AppleWebKit/537.36 (KHTML, like Gecko) Mobile Safari/537.36 (compatible; Bytespider; spider-feedback@bytedance.com)", org: "ByteDance", asn: 396986, country: "SG", prefix: "47.128", ja4: GO_JA4, http: "HTTP/1.1", weight: 7 },
-    Agent { class: "ai_train", name: "meta-externalagent", ua: "meta-externalagent/1.1 (+https://developers.facebook.com/docs/sharing/webmasters/crawler)", org: "Facebook", asn: 32934, country: "US", prefix: "57.141", ja4: GO_JA4, http: "HTTP/2", weight: 5 },
-    Agent { class: "bot", name: "Googlebot", ua: "Mozilla/5.0 (Linux; Android 6.0.1; Nexus 5X Build/MMB29P) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.6778.69 Mobile Safari/537.36 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)", org: "Google LLC", asn: 15169, country: "US", prefix: "66.249", ja4: CHROME_JA4, http: "HTTP/2", weight: 16 },
-    Agent { class: "bot", name: "bingbot", ua: "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; bingbot/2.0; +http://www.bing.com/bingbot.htm) Chrome/116.0.1938.76 Safari/537.36", org: "Microsoft Corporation", asn: 8075, country: "US", prefix: "40.77", ja4: CHROME_JA4, http: "HTTP/2", weight: 8 },
-    Agent { class: "bot", name: "Applebot", ua: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15 (Applebot/0.1; +http://www.apple.com/go/applebot)", org: "Apple Inc.", asn: 714, country: "US", prefix: "17.241", ja4: SAFARI_JA4, http: "HTTP/2", weight: 5 },
-    Agent { class: "bot", name: "AhrefsBot", ua: "Mozilla/5.0 (compatible; AhrefsBot/7.0; +http://ahrefs.com/robot/)", org: "Ahrefs Pte Ltd", asn: 16276, country: "FR", prefix: "51.222", ja4: GO_JA4, http: "HTTP/1.1", weight: 5 },
-    Agent { class: "preview", name: "Slackbot", ua: "Slackbot-LinkExpanding 1.0 (+https://api.slack.com/robots)", org: "Amazon.com", asn: 16509, country: "US", prefix: "3.91", ja4: GO_JA4, http: "HTTP/1.1", weight: 4 },
-    Agent { class: "preview", name: "facebookexternalhit", ua: "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)", org: "Facebook", asn: 32934, country: "US", prefix: "69.171", ja4: GO_JA4, http: "HTTP/2", weight: 6 },
-    Agent { class: "preview", name: "iMessage", ua: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_11_1) AppleWebKit/601.2.4 (KHTML, like Gecko) Version/9.0.1 Safari/601.2.4 facebookexternalhit/1.1 Facebot Twitterbot/1.0", org: "T-Mobile USA", asn: 21928, country: "US", prefix: "172.56", ja4: SAFARI_JA4, http: "HTTP/2", weight: 6 },
-    Agent { class: "preview", name: "Discordbot", ua: "Mozilla/5.0 (compatible; Discordbot/2.0; +https://discordapp.com)", org: "Google LLC", asn: 396982, country: "US", prefix: "35.227", ja4: PY_JA4, http: "HTTP/1.1", weight: 3 },
-    Agent { class: "preview", name: "WhatsApp", ua: "WhatsApp/2.24.25.78 A", org: "Facebook", asn: 32934, country: "GB", prefix: "31.13", ja4: CHROME_JA4, http: "HTTP/2", weight: 3 },
-    Agent { class: "monitor", name: "UptimeRobot", ua: "Mozilla/5.0+(compatible; UptimeRobot/2.0; http://www.uptimerobot.com/)", org: "Hetzner Online", asn: 24940, country: "DE", prefix: "216.144", ja4: GO_JA4, http: "HTTP/1.1", weight: 0 },
-    Agent { class: "tool", name: "curl", ua: "curl/8.7.1", org: "Comcast Cable", asn: 7922, country: "US", prefix: "73.12", ja4: CURL_JA4, http: "HTTP/2", weight: 4 },
-    Agent { class: "tool", name: "python-requests", ua: "python-requests/2.32.3", org: "DigitalOcean", asn: 14061, country: "US", prefix: "159.203", ja4: PY_JA4, http: "HTTP/1.1", weight: 4 },
-    Agent { class: "tool", name: "Go-http-client", ua: "Go-http-client/1.1", org: "OVH SAS", asn: 16276, country: "FR", prefix: "51.75", ja4: GO_JA4, http: "HTTP/1.1", weight: 3 },
-    Agent { class: "tool", name: "Feedly", ua: "Feedly/1.0 (+https://feedly.com/poller.html; 3 subscribers; )", org: "Amazon.com", asn: 16509, country: "US", prefix: "52.4", ja4: GO_JA4, http: "HTTP/1.1", weight: 3 },
+    // Crawler names used from addresses their operators do not list.
+    Agent {
+        class: "probe",
+        name: "Googlebot",
+        ua: "Mozilla/5.0 (Linux; Android 6.0.1; Nexus 5X Build/MMB29P) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.6778.69 Mobile Safari/537.36 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)",
+        org: "Hetzner Online",
+        asn: 24940,
+        country: "DE",
+        prefix: "88.99",
+        ja4: PY_JA4,
+        http: "HTTP/1.1",
+        weight: 5,
+        crawler: Some(("Google", "impostor")),
+    },
+    Agent {
+        class: "probe",
+        name: "GPTBot",
+        ua: "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; GPTBot/1.2; +https://openai.com/gptbot",
+        org: "DigitalOcean",
+        asn: 14061,
+        country: "US",
+        prefix: "159.65",
+        ja4: CURL_JA4,
+        http: "HTTP/1.1",
+        weight: 3,
+        crawler: Some(("OpenAI", "impostor")),
+    },
+    Agent {
+        class: "ai_user",
+        name: "ChatGPT-User",
+        ua: "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; ChatGPT-User/1.0; +https://openai.com/bot",
+        org: "Microsoft Corporation",
+        asn: 8075,
+        country: "US",
+        prefix: "20.171",
+        ja4: CURL_JA4,
+        http: "HTTP/1.1",
+        weight: 14,
+        crawler: Some(("OpenAI", "real")),
+    },
+    Agent {
+        class: "ai_user",
+        name: "Claude-User",
+        ua: "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; Claude-User/1.0; +Claude-User@anthropic.com)",
+        org: "Google LLC",
+        asn: 396982,
+        country: "US",
+        prefix: "34.162",
+        ja4: NODE_JA4,
+        http: "HTTP/1.1",
+        weight: 7,
+        crawler: Some(("Anthropic", "real")),
+    },
+    Agent {
+        class: "ai_user",
+        name: "Perplexity-User",
+        ua: "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; Perplexity-User/1.0; +https://perplexity.ai/perplexity-user)",
+        org: "Amazon.com",
+        asn: 16509,
+        country: "US",
+        prefix: "44.221",
+        ja4: PY_JA4,
+        http: "HTTP/1.1",
+        weight: 5,
+        crawler: Some(("Perplexity", "real")),
+    },
+    Agent {
+        class: "ai_search",
+        name: "OAI-SearchBot",
+        ua: "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; OAI-SearchBot/1.0; +https://openai.com/searchbot",
+        org: "Microsoft Corporation",
+        asn: 8075,
+        country: "US",
+        prefix: "20.42",
+        ja4: CURL_JA4,
+        http: "HTTP/1.1",
+        weight: 8,
+        crawler: Some(("OpenAI", "real")),
+    },
+    Agent {
+        class: "ai_search",
+        name: "Claude-SearchBot",
+        ua: "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; Claude-SearchBot/1.0; +Claude-SearchBot@anthropic.com)",
+        org: "Google LLC",
+        asn: 396982,
+        country: "US",
+        prefix: "34.82",
+        ja4: NODE_JA4,
+        http: "HTTP/1.1",
+        weight: 5,
+        crawler: Some(("Anthropic", "real")),
+    },
+    Agent {
+        class: "ai_search",
+        name: "PerplexityBot",
+        ua: "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; PerplexityBot/1.0; +https://perplexity.ai/perplexitybot)",
+        org: "Amazon.com",
+        asn: 16509,
+        country: "US",
+        prefix: "54.90",
+        ja4: PY_JA4,
+        http: "HTTP/1.1",
+        weight: 4,
+        crawler: Some(("Perplexity", "real")),
+    },
+    Agent {
+        class: "ai_train",
+        name: "GPTBot",
+        ua: "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; GPTBot/1.2; +https://openai.com/gptbot",
+        org: "Microsoft Corporation",
+        asn: 8075,
+        country: "US",
+        prefix: "52.230",
+        ja4: CURL_JA4,
+        http: "HTTP/1.1",
+        weight: 16,
+        crawler: Some(("OpenAI", "real")),
+    },
+    Agent {
+        class: "ai_train",
+        name: "ClaudeBot",
+        ua: "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; ClaudeBot/1.0; +claudebot@anthropic.com)",
+        org: "Amazon.com",
+        asn: 16509,
+        country: "US",
+        prefix: "3.12",
+        ja4: NODE_JA4,
+        http: "HTTP/1.1",
+        weight: 14,
+        crawler: Some(("Anthropic", "real")),
+    },
+    Agent {
+        class: "ai_train",
+        name: "CCBot",
+        ua: "CCBot/2.0 (https://commoncrawl.org/faq/)",
+        org: "Amazon.com",
+        asn: 16509,
+        country: "US",
+        prefix: "18.97",
+        ja4: GO_JA4,
+        http: "HTTP/1.1",
+        weight: 6,
+        crawler: None,
+    },
+    Agent {
+        class: "ai_train",
+        name: "Bytespider",
+        ua: "Mozilla/5.0 (Linux; Android 5.0) AppleWebKit/537.36 (KHTML, like Gecko) Mobile Safari/537.36 (compatible; Bytespider; spider-feedback@bytedance.com)",
+        org: "ByteDance",
+        asn: 396986,
+        country: "SG",
+        prefix: "47.128",
+        ja4: GO_JA4,
+        http: "HTTP/1.1",
+        weight: 7,
+        crawler: None,
+    },
+    Agent {
+        class: "ai_train",
+        name: "meta-externalagent",
+        ua: "meta-externalagent/1.1 (+https://developers.facebook.com/docs/sharing/webmasters/crawler)",
+        org: "Facebook",
+        asn: 32934,
+        country: "US",
+        prefix: "57.141",
+        ja4: GO_JA4,
+        http: "HTTP/2",
+        weight: 5,
+        crawler: None,
+    },
+    Agent {
+        class: "bot",
+        name: "Googlebot",
+        ua: "Mozilla/5.0 (Linux; Android 6.0.1; Nexus 5X Build/MMB29P) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.6778.69 Mobile Safari/537.36 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)",
+        org: "Google LLC",
+        asn: 15169,
+        country: "US",
+        prefix: "66.249",
+        ja4: CHROME_JA4,
+        http: "HTTP/2",
+        weight: 16,
+        crawler: Some(("Google", "real")),
+    },
+    Agent {
+        class: "bot",
+        name: "bingbot",
+        ua: "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; bingbot/2.0; +http://www.bing.com/bingbot.htm) Chrome/116.0.1938.76 Safari/537.36",
+        org: "Microsoft Corporation",
+        asn: 8075,
+        country: "US",
+        prefix: "40.77",
+        ja4: CHROME_JA4,
+        http: "HTTP/2",
+        weight: 8,
+        crawler: Some(("Microsoft", "real")),
+    },
+    Agent {
+        class: "bot",
+        name: "Applebot",
+        ua: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15 (Applebot/0.1; +http://www.apple.com/go/applebot)",
+        org: "Apple Inc.",
+        asn: 714,
+        country: "US",
+        prefix: "17.241",
+        ja4: SAFARI_JA4,
+        http: "HTTP/2",
+        weight: 5,
+        crawler: Some(("Apple", "real")),
+    },
+    Agent {
+        class: "bot",
+        name: "AhrefsBot",
+        ua: "Mozilla/5.0 (compatible; AhrefsBot/7.0; +http://ahrefs.com/robot/)",
+        org: "Ahrefs Pte Ltd",
+        asn: 16276,
+        country: "FR",
+        prefix: "51.222",
+        ja4: GO_JA4,
+        http: "HTTP/1.1",
+        weight: 5,
+        crawler: None,
+    },
+    Agent {
+        class: "preview",
+        name: "Slackbot",
+        ua: "Slackbot-LinkExpanding 1.0 (+https://api.slack.com/robots)",
+        org: "Amazon.com",
+        asn: 16509,
+        country: "US",
+        prefix: "3.91",
+        ja4: GO_JA4,
+        http: "HTTP/1.1",
+        weight: 4,
+        crawler: None,
+    },
+    Agent {
+        class: "preview",
+        name: "facebookexternalhit",
+        ua: "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)",
+        org: "Facebook",
+        asn: 32934,
+        country: "US",
+        prefix: "69.171",
+        ja4: GO_JA4,
+        http: "HTTP/2",
+        weight: 6,
+        crawler: None,
+    },
+    Agent {
+        class: "preview",
+        name: "iMessage",
+        ua: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_11_1) AppleWebKit/601.2.4 (KHTML, like Gecko) Version/9.0.1 Safari/601.2.4 facebookexternalhit/1.1 Facebot Twitterbot/1.0",
+        org: "T-Mobile USA",
+        asn: 21928,
+        country: "US",
+        prefix: "172.56",
+        ja4: SAFARI_JA4,
+        http: "HTTP/2",
+        weight: 6,
+        crawler: None,
+    },
+    Agent {
+        class: "preview",
+        name: "Discordbot",
+        ua: "Mozilla/5.0 (compatible; Discordbot/2.0; +https://discordapp.com)",
+        org: "Google LLC",
+        asn: 396982,
+        country: "US",
+        prefix: "35.227",
+        ja4: PY_JA4,
+        http: "HTTP/1.1",
+        weight: 3,
+        crawler: None,
+    },
+    Agent {
+        class: "preview",
+        name: "WhatsApp",
+        ua: "WhatsApp/2.24.25.78 A",
+        org: "Facebook",
+        asn: 32934,
+        country: "GB",
+        prefix: "31.13",
+        ja4: CHROME_JA4,
+        http: "HTTP/2",
+        weight: 3,
+        crawler: None,
+    },
+    Agent {
+        class: "monitor",
+        name: "UptimeRobot",
+        ua: "Mozilla/5.0+(compatible; UptimeRobot/2.0; http://www.uptimerobot.com/)",
+        org: "Hetzner Online",
+        asn: 24940,
+        country: "DE",
+        prefix: "216.144",
+        ja4: GO_JA4,
+        http: "HTTP/1.1",
+        weight: 0,
+        crawler: None,
+    },
+    Agent {
+        class: "tool",
+        name: "curl",
+        ua: "curl/8.7.1",
+        org: "Comcast Cable",
+        asn: 7922,
+        country: "US",
+        prefix: "73.12",
+        ja4: CURL_JA4,
+        http: "HTTP/2",
+        weight: 4,
+        crawler: None,
+    },
+    Agent {
+        class: "tool",
+        name: "python-requests",
+        ua: "python-requests/2.32.3",
+        org: "DigitalOcean",
+        asn: 14061,
+        country: "US",
+        prefix: "159.203",
+        ja4: PY_JA4,
+        http: "HTTP/1.1",
+        weight: 4,
+        crawler: None,
+    },
+    Agent {
+        class: "tool",
+        name: "Go-http-client",
+        ua: "Go-http-client/1.1",
+        org: "OVH SAS",
+        asn: 16276,
+        country: "FR",
+        prefix: "51.75",
+        ja4: GO_JA4,
+        http: "HTTP/1.1",
+        weight: 3,
+        crawler: None,
+    },
+    Agent {
+        class: "tool",
+        name: "Feedly",
+        ua: "Feedly/1.0 (+https://feedly.com/poller.html; 3 subscribers; )",
+        org: "Amazon.com",
+        asn: 16509,
+        country: "US",
+        prefix: "52.4",
+        ja4: GO_JA4,
+        http: "HTTP/1.1",
+        weight: 3,
+        crawler: None,
+    },
 ];
 
 const PROBE_PATHS: &[&str] = &[
@@ -388,7 +1360,7 @@ struct Row {
     total: i64,
     content_type: Option<String>,
     kind: String,
-    ip: String,
+    client: String,
     port: i64,
     conn_id: String,
     conn_seq: i64,
@@ -414,8 +1386,10 @@ struct Row {
     place: Option<Place>,
     asn: Option<i64>,
     org: Option<String>,
-    net: Option<String>,
+    net_kind: Option<String>,
     country: Option<String>,
+    /// (operator, verdict) when the user agent named a crawler whose operator lists its addresses.
+    crawler: Option<(&'static str, &'static str)>,
     tls: bool,
     ja4: Option<String>,
     ja3: Option<String>,
@@ -430,7 +1404,7 @@ struct Row {
 struct SilentConn {
     id: String,
     ts: i64,
-    ip: String,
+    client: String,
     outcome: &'static str,
     sni: Option<&'static str>,
     ja4: Option<&'static str>,
@@ -456,6 +1430,29 @@ const MIN: i64 = 60_000_000;
 const HOUR: i64 = 60 * MIN;
 const DAY: i64 = 24 * HOUR;
 
+/// The address block of a generated client (see [`Gen::client`]).
+fn block_of(client: &str) -> &str {
+    client.split('|').next().unwrap_or("")
+}
+
+fn fnv(s: &str) -> u64 {
+    s.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3)
+    })
+}
+
+fn day_text(ts: i64) -> String {
+    let (y, m, d) = crate::fmt::civil(ts.div_euclid(DAY));
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
+/// A visitor stand-in shaped like the server's: 32 hex characters, the same for one client,
+/// user agent and site on one UTC day, unrelated from one day to the next.
+fn stand_in(ts: i64, site: &str, client: &str, ua: &str) -> String {
+    let text = format!("{}|{site}|{client}|{ua}", day_text(ts));
+    format!("{:016x}{:016x}", fnv(&text), fnv(&format!("{text}|2")))
+}
+
 impl Gen {
     fn uuid(&mut self, ts: i64) -> String {
         self.seq += 1;
@@ -479,23 +1476,23 @@ impl Gen {
             let hour_utc = (ts.rem_euclid(DAY) / HOUR) as usize;
             // Central time hour weights.
             let local = (hour_utc + 24 - 6) % 24;
-            let w = [2, 1, 1, 1, 1, 2, 4, 6, 7, 7, 7, 7, 8, 8, 7, 7, 8, 9, 10, 11, 11, 9, 6, 3][local];
+            let w = [
+                2, 1, 1, 1, 1, 2, 4, 6, 7, 7, 7, 7, 8, 8, 7, 7, 8, 9, 10, 11, 11, 9, 6, 3,
+            ][local];
             if self.rng.range(0, 11) < w {
                 return ts;
             }
         }
     }
 
-    fn ip(&mut self, prefix: &str) -> String {
+    /// One client: the address block it is in, as the server records it, and after a `|` a
+    /// tag that tells it apart from others in the same block. No full address is ever made.
+    fn client(&mut self, prefix: &str) -> String {
+        let tag = self.rng.next() & 0xffff_ffff;
         if self.rng.chance(0.08) && !prefix.starts_with("1") {
-            return format!(
-                "2600:1700:{:x}:{:x}::{:x}",
-                self.rng.range(0x1000, 0xffff),
-                self.rng.range(0x10, 0xff),
-                self.rng.range(1, 0xfff)
-            );
+            return format!("2600:1700:{:x}00::/40|{tag:x}", self.rng.range(0x10, 0xff));
         }
-        format!("{prefix}.{}.{}", self.rng.range(0, 255), self.rng.range(1, 254))
+        format!("{prefix}.{}.0/24|{tag:x}", self.rng.range(0, 255))
     }
 
     fn base(&mut self, ts: i64, site: &Site) -> Row {
@@ -544,7 +1541,11 @@ impl Gen {
         let site_index = match force_site {
             Some(s) => s.min(SITES.len() - 1),
             None => {
-                let weights: Vec<(usize, u32)> = SITES.iter().enumerate().map(|(i, s)| (i, s.weight)).collect();
+                let weights: Vec<(usize, u32)> = SITES
+                    .iter()
+                    .enumerate()
+                    .map(|(i, s)| (i, s.weight))
+                    .collect();
                 *self.rng.weighted(&weights)
             }
         };
@@ -552,17 +1553,23 @@ impl Gen {
         let profile = *self.rng.weighted(PROFILES);
         let place = *self.rng.weighted(PLACES);
         let geo_known = !self.rng.chance(0.04);
-        let ip = self.ip(place.prefix);
+        let client = self.client(place.prefix);
         let visit_id = self.uuid(start);
         let referrer = match force_ref {
             Some(r) => REFERRERS[r.min(REFERRERS.len() - 1)].0,
             None => *self.rng.weighted(REFERRERS),
         };
         let utm = match referrer.0 {
-            "l.instagram.com" if self.rng.chance(0.5) => {
-                Some(("instagram".to_string(), "social".to_string(), "moon-socks-launch".to_string()))
-            }
-            "mail.google.com" => Some(("newsletter".into(), "email".into(), "december-letter".into())),
+            "l.instagram.com" if self.rng.chance(0.5) => Some((
+                "instagram".to_string(),
+                "social".to_string(),
+                "moon-socks-launch".to_string(),
+            )),
+            "mail.google.com" => Some((
+                "newsletter".into(),
+                "email".into(),
+                "december-letter".into(),
+            )),
             _ => None,
         };
         let sec_fetch_known = !self.rng.chance(0.06);
@@ -594,7 +1601,11 @@ impl Gen {
             r.path = path.clone();
             r.content_type = Some("text/html".into());
             r.resp_bytes = self.page_bytes();
-            r.status = if path == "/books/moon-sock/" || path == "/manual.pdf" { 404 } else { 200 };
+            r.status = if path == "/books/moon-sock/" || path == "/manual.pdf" {
+                404
+            } else {
+                200
+            };
             if r.status == 404 {
                 r.kind = "error".into();
                 r.resp_bytes = 1_840;
@@ -616,12 +1627,17 @@ impl Gen {
                     r.sfs = Some("cross-site".into());
                 }
                 if let Some(u) = &utm {
-                    r.query = Some(format!("utm_source={}&utm_medium={}&utm_campaign={}", u.0, u.1, u.2));
+                    r.query = Some(format!(
+                        "utm_source={}&utm_medium={}&utm_campaign={}",
+                        u.0, u.1, u.2
+                    ));
                     r.utm = Some(u.clone());
                 }
             } else {
                 r.sfs = Some("same-origin".into());
-                r.referer = prev_path.as_ref().map(|p| format!("https://{}{}", site.host, p));
+                r.referer = prev_path
+                    .as_ref()
+                    .map(|p| format!("https://{}{}", site.host, p));
                 r.referer_host = Some(site.host.into());
                 r.referer_kind = Some("self".into());
             }
@@ -631,7 +1647,10 @@ impl Gen {
                 r.sfd = None;
                 r.sfu = None;
             }
-            self.person_fill(&mut r, &profile, &place, geo_known, &ip, port, &conn_id, seq, &visit_id, syn_known);
+            self.person_fill(
+                &mut r, &profile, &place, geo_known, &client, port, &conn_id, seq, &visit_id,
+                syn_known,
+            );
             r.ttfb = self.rng.range(400, 4_000) + if self.rng.chance(0.01) { 900_000 } else { 0 };
             r.total = r.ttfb + self.rng.range(1_000, 40_000);
             self.rows.push(r);
@@ -658,11 +1677,23 @@ impl Gen {
                     }
                     a.sfs = Some("same-origin".into());
                     a.sfm = Some("no-cors".into());
-                    a.sfd = Some(if ct == "text/css" { "style" } else if ct == "image/jpeg" { "image" } else { "script" }.into());
+                    a.sfd = Some(
+                        if ct == "text/css" {
+                            "style"
+                        } else if ct == "image/jpeg" {
+                            "image"
+                        } else {
+                            "script"
+                        }
+                        .into(),
+                    );
                     a.referer = Some(format!("https://{}{}", site.host, path));
                     a.referer_host = Some(site.host.into());
                     a.referer_kind = Some("self".into());
-                    self.person_fill(&mut a, &profile, &place, geo_known, &ip, port, &conn_id, seq, &visit_id, syn_known);
+                    self.person_fill(
+                        &mut a, &profile, &place, geo_known, &client, port, &conn_id, seq,
+                        &visit_id, syn_known,
+                    );
                     a.ttfb = self.rng.range(200, 2_000);
                     a.total = a.ttfb + self.rng.range(500, 30_000);
                     self.rows.push(a);
@@ -672,17 +1703,28 @@ impl Gen {
             // Files and media from the pages that offer them.
             for f in site.files {
                 let wants = match (site.name, f.path, path.as_str()) {
-                    ("shortbigwords", p, "/read-aloud/" | "/books/moon-socks/") if p.ends_with(".m4a") => self.rng.chance(0.55),
+                    ("shortbigwords", p, "/read-aloud/" | "/books/moon-socks/")
+                        if p.ends_with(".m4a") =>
+                    {
+                        self.rng.chance(0.55)
+                    }
                     ("shortbigwords", p, "/") if p.ends_with(".pdf") => self.rng.chance(0.12),
-                    ("sleepylighthouse", _, "/trailer/" | "/") => self.rng.chance(if path == "/" { 0.2 } else { 0.8 }),
+                    ("sleepylighthouse", _, "/trailer/" | "/") => {
+                        self.rng.chance(if path == "/" { 0.2 } else { 0.8 })
+                    }
                     ("calipers", p, "/manual/") if p.ends_with(".pdf") => self.rng.chance(0.7),
-                    ("calipers", p, "/releases/" | "/specs/") if p.ends_with(".bin") => self.rng.chance(0.2),
+                    ("calipers", p, "/releases/" | "/specs/") if p.ends_with(".bin") => {
+                        self.rng.chance(0.2)
+                    }
                     ("door", _, "/releases/" | "/docs/install/") => self.rng.chance(0.6),
                     _ => false,
                 };
                 if wants {
                     ts += self.rng.range(3_000_000, 40_000_000);
-                    let (t, s) = self.media(ts, site, f, path, &profile, &place, geo_known, &ip, port, &conn_id, seq, &visit_id, syn_known);
+                    let (t, s) = self.media(
+                        ts, site, f, path, &profile, &place, geo_known, &client, port, &conn_id,
+                        seq, &visit_id, syn_known,
+                    );
                     ts = t;
                     seq = s;
                     if self.summary.person_visit.is_empty() && f.path.ends_with(".m4a") {
@@ -702,14 +1744,14 @@ impl Gen {
         p: &Profile,
         place: &Place,
         geo: bool,
-        ip: &str,
+        client: &str,
         port: i64,
         conn_id: &str,
         seq: i64,
         visit: &str,
         syn_known: bool,
     ) {
-        r.ip = ip.into();
+        r.client = client.into();
         r.port = port;
         r.conn_id = conn_id.into();
         r.conn_seq = seq;
@@ -717,7 +1759,11 @@ impl Gen {
         r.lang = Some(place.lang.into());
         r.class = Some("human".into());
         r.browser = Some(p.browser.into());
-        r.browser_version = if self.rng.chance(0.97) { Some(p.version.into()) } else { None };
+        r.browser_version = if self.rng.chance(0.97) {
+            Some(p.version.into())
+        } else {
+            None
+        };
         r.os = Some(p.os.into());
         r.os_version = p.os_version.map(Into::into);
         r.device = Some(p.device.into());
@@ -727,7 +1773,7 @@ impl Gen {
             r.country = Some(place.country.into());
             r.asn = Some(place.asn);
             r.org = Some(place.org.into());
-            r.net = Some(place.net.into());
+            r.net_kind = Some(place.net.into());
         }
         r.ja4 = Some(p.ja4.into());
         r.ja3 = Some(p.ja3.into());
@@ -749,7 +1795,7 @@ impl Gen {
         p: &Profile,
         place: &Place,
         geo: bool,
-        ip: &str,
+        client: &str,
         port: i64,
         conn_id: &str,
         mut seq: i64,
@@ -758,14 +1804,18 @@ impl Gen {
     ) -> (i64, i64) {
         let ranged = f.kind == "media";
         // How much of the file this person ends up taking.
-        let share = match self.rng.weighted(&[(0u8, 30), (1, 22), (2, 18), (3, 12), (4, 8), (5, 10)]) {
-            0 => self.rng.f() * 0.1,
-            1 => 0.1 + self.rng.f() * 0.15,
-            2 => 0.25 + self.rng.f() * 0.25,
-            3 => 0.5 + self.rng.f() * 0.25,
-            4 => 0.75 + self.rng.f() * 0.2,
-            _ => 1.0,
-        };
+        let share =
+            match self
+                .rng
+                .weighted(&[(0u8, 30), (1, 22), (2, 18), (3, 12), (4, 8), (5, 10)])
+            {
+                0 => self.rng.f() * 0.1,
+                1 => 0.1 + self.rng.f() * 0.15,
+                2 => 0.25 + self.rng.f() * 0.25,
+                3 => 0.5 + self.rng.f() * 0.25,
+                4 => 0.75 + self.rng.f() * 0.2,
+                _ => 1.0,
+            };
         let wanted = (f.size as f64 * share) as i64;
         let mut fetches: Vec<(Option<String>, i64, i64, bool)> = Vec::new(); // (range, status, bytes, completed)
         if ranged {
@@ -779,13 +1829,23 @@ impl Gen {
                 let first = wanted / 2;
                 fetches.push((Some("bytes=0-".into()), 206, first, false));
                 let jump = (f.size as f64 * (0.4 + self.rng.f() * 0.3)) as i64;
-                fetches.push((Some(format!("bytes={jump}-")), 206, (wanted - first).min(f.size - jump), false));
+                fetches.push((
+                    Some(format!("bytes={jump}-")),
+                    206,
+                    (wanted - first).min(f.size - jump),
+                    false,
+                ));
             } else {
                 fetches.push((Some("bytes=0-".into()), 206, wanted.max(65_536), false));
             }
         } else {
             let done = share >= 0.999 || self.rng.chance(0.6);
-            fetches.push((None, 200, if done { f.size } else { wanted.max(10_000) }, done));
+            fetches.push((
+                None,
+                200,
+                if done { f.size } else { wanted.max(10_000) },
+                done,
+            ));
         }
         for (range, status, bytes, completed) in fetches {
             let mut r = self.base(ts, site);
@@ -800,11 +1860,24 @@ impl Gen {
             r.size = Some(f.size);
             r.sfs = Some("same-origin".into());
             r.sfm = Some(if ranged { "no-cors" } else { "navigate" }.into());
-            r.sfd = Some(if ranged { if f.content_type.starts_with("video") { "video" } else { "audio" } } else { "document" }.into());
+            r.sfd = Some(
+                if ranged {
+                    if f.content_type.starts_with("video") {
+                        "video"
+                    } else {
+                        "audio"
+                    }
+                } else {
+                    "document"
+                }
+                .into(),
+            );
             r.referer = Some(format!("https://{}{}", site.host, page));
             r.referer_host = Some(site.host.into());
             r.referer_kind = Some("self".into());
-            self.person_fill(&mut r, p, place, geo, ip, port, conn_id, seq, visit, syn_known);
+            self.person_fill(
+                &mut r, p, place, geo, client, port, conn_id, seq, visit, syn_known,
+            );
             r.ttfb = self.rng.range(600, 5_000);
             let secs = (bytes / 400_000).max(1);
             r.total = r.ttfb + secs * 1_000_000;
@@ -817,29 +1890,65 @@ impl Gen {
     // ---------------------------------------------------------------- machines
 
     #[allow(clippy::too_many_arguments)]
-    fn machine_row(&mut self, ts: i64, site: &Site, a: &Agent, ip: &str, conn: &str, seq: i64, visit: &str, path: &str) -> Row {
+    fn machine_row(
+        &mut self,
+        ts: i64,
+        site: &Site,
+        a: &Agent,
+        client: &str,
+        conn: &str,
+        seq: i64,
+        visit: &str,
+        path: &str,
+    ) -> Row {
         let mut r = self.base(ts, site);
         r.path = path.into();
         r.http = a.http.into();
-        r.ip = ip.into();
+        r.client = client.into();
         r.port = self.rng.range(32768, 60999);
         r.conn_id = conn.into();
         r.conn_seq = seq;
         r.ua = Some(a.ua.into());
         r.class = Some(a.class.into());
         r.name = Some(a.name.into());
+        // The operators' lists were first fetched four weeks ago; earlier requests are unchecked.
+        r.crawler = a.crawler.map(|(operator, verdict)| {
+            (
+                operator,
+                if ts < self.now - 28 * DAY && verdict == "real" {
+                    "unchecked"
+                } else {
+                    verdict
+                },
+            )
+        });
         r.country = Some(a.country.into());
         r.asn = Some(a.asn);
         r.org = Some(a.org.into());
-        r.net = Some(if a.class == "preview" && a.name == "iMessage" { "mobile" } else { "hosting" }.into());
+        r.net_kind = Some(
+            if a.class == "preview" && a.name == "iMessage" {
+                "mobile"
+            } else {
+                "hosting"
+            }
+            .into(),
+        );
         r.ja4 = Some(a.ja4.into());
         r.ja3 = Some("e7d705a3286e19ea42f587b344ee6865".into());
         if a.http == "HTTP/2" {
-            r.h2 = Some(if a.ja4 == CHROME_JA4 { CHROME_H2 } else { "3:100;4:65535|1073741823|0" }.into());
+            r.h2 = Some(
+                if a.ja4 == CHROME_JA4 {
+                    CHROME_H2
+                } else {
+                    "3:100;4:65535|1073741823|0"
+                }
+                .into(),
+            );
         }
         if !self.rng.chance(0.08) {
             r.syn = Some((54, 64240, 1460, LINUX_SYN.into(), "Linux 2.2.x-3.x".into()));
-            r.rtt = Some(self.rng.range(8_000, 40_000) + if a.country == "US" { 0 } else { 90_000 });
+            r.rtt =
+                Some(self.rng.range(8_000, 40_000) + if a.country == "US" { 0 } else { 90_000 });
         }
         r.visit = Some(visit.into());
         r.content_type = Some("text/html".into());
@@ -850,19 +1959,30 @@ impl Gen {
     }
 
     fn machines(&mut self) {
-        let sessions: Vec<(usize, u32)> = AGENTS.iter().enumerate().map(|(i, a)| (i, a.weight)).collect();
+        let sessions: Vec<(usize, u32)> = AGENTS
+            .iter()
+            .enumerate()
+            .map(|(i, a)| (i, a.weight))
+            .collect();
         for _ in 0..330 {
             let ai = *self.rng.weighted(&sessions);
             let a = &AGENTS[ai];
             let start = self.when();
-            let weights: Vec<(usize, u32)> = SITES.iter().enumerate().map(|(i, s)| (i, s.weight)).collect();
+            let weights: Vec<(usize, u32)> = SITES
+                .iter()
+                .enumerate()
+                .map(|(i, s)| (i, s.weight))
+                .collect();
             let site = &SITES[*self.rng.weighted(&weights)];
-            let ip = self.ip(a.prefix);
+            let client = self.client(a.prefix);
             let visit = self.uuid(start);
             let conn = self.uuid(start);
             let mut paths: Vec<String> = match a.class {
                 "ai_user" => vec![self.rng.weighted(site.pages).to_string()],
-                "preview" => vec![self.rng.weighted(site.pages).to_string(), "/images/cover.jpg".into()],
+                "preview" => vec![
+                    self.rng.weighted(site.pages).to_string(),
+                    "/images/cover.jpg".into(),
+                ],
                 "ai_search" | "bot" => {
                     let mut v = vec!["/robots.txt".to_string()];
                     for _ in 0..self.rng.range(1, 5) {
@@ -899,7 +2019,8 @@ impl Gen {
             }
             let mut ts = start;
             for (n, path) in paths.iter().enumerate() {
-                let mut r = self.machine_row(ts, site, a, &ip, &conn, n as i64 + 1, &visit, path);
+                let mut r =
+                    self.machine_row(ts, site, a, &client, &conn, n as i64 + 1, &visit, path);
                 match path.as_str() {
                     "/robots.txt" => {
                         r.kind = "data".into();
@@ -941,7 +2062,14 @@ impl Gen {
                     r.resp_bytes = 0;
                 }
                 self.rows.push(r);
-                ts += self.rng.range(400_000, if a.class == "ai_train" { 3_000_000 } else { 20_000_000 });
+                ts += self.rng.range(
+                    400_000,
+                    if a.class == "ai_train" {
+                        3_000_000
+                    } else {
+                        20_000_000
+                    },
+                );
             }
         }
 
@@ -950,11 +2078,11 @@ impl Gen {
         if let Some(a) = monitor {
             for site in [&SITES[0], &SITES[2]] {
                 let mut ts = self.now - 30 * DAY + self.rng.range(0, HOUR);
-                let ip = self.ip(a.prefix);
+                let client = self.client(a.prefix);
                 while ts < self.now {
                     let visit = self.uuid(ts);
                     let conn = self.uuid(ts);
-                    let mut r = self.machine_row(ts, site, a, &ip, &conn, 1, &visit, "/");
+                    let mut r = self.machine_row(ts, site, a, &client, &conn, 1, &visit, "/");
                     r.method = "HEAD".into();
                     r.resp_bytes = 0;
                     self.rows.push(r);
@@ -968,7 +2096,7 @@ impl Gen {
             let (org, asn, country, prefix) = *self.rng.pick(PROBE_NETS);
             let start = self.when();
             let site = &SITES[self.rng.range(0, SITES.len() as i64) as usize];
-            let ip = self.ip(prefix);
+            let client = self.client(prefix);
             let visit = self.uuid(start);
             let conn = self.uuid(start);
             let mut ts = start;
@@ -983,27 +2111,46 @@ impl Gen {
                 r.kind = "error".into();
                 r.content_type = Some("text/html".into());
                 r.resp_bytes = 1_840;
-                r.ip = ip.clone();
+                r.client = client.clone();
                 r.port = self.rng.range(32768, 60999);
                 r.conn_id = conn.clone();
                 r.conn_seq = k + 1;
-                r.class = Some(if self.rng.chance(0.9) { "probe" } else { "unknown" }.into());
+                r.class = Some(
+                    if self.rng.chance(0.9) {
+                        "probe"
+                    } else {
+                        "unknown"
+                    }
+                    .into(),
+                );
                 if fake_browser {
                     r.ua = Some(PROFILES[4].0.ua.into());
                     r.os = Some("Windows".into());
                     r.browser = Some("Chrome".into());
                     r.device = Some("desktop".into());
                 } else if self.rng.chance(0.5) {
-                    r.ua = Some("Mozlila/5.0 (Linux; Android 7.0; SM-G892A Bulid/NRD90M; wv)".into());
+                    r.ua =
+                        Some("Mozlila/5.0 (Linux; Android 7.0; SM-G892A Bulid/NRD90M; wv)".into());
                 }
                 r.country = Some(country.into());
                 r.asn = Some(asn);
                 r.org = Some(org.into());
-                r.net = Some("hosting".into());
-                r.ja4 = Some(if fake_browser { "t13d1311h1_e8f1e7e78f70_d339722ba4af" } else { GO_JA4 }.into());
+                r.net_kind = Some("hosting".into());
+                r.ja4 = Some(
+                    if fake_browser {
+                        "t13d1311h1_e8f1e7e78f70_d339722ba4af"
+                    } else {
+                        GO_JA4
+                    }
+                    .into(),
+                );
                 r.syn = Some((47, 29200, 1460, LINUX_SYN.into(), "Linux 2.2.x-3.x".into()));
                 r.rtt = Some(self.rng.range(20_000, 240_000));
-                r.visit = if self.rng.chance(0.15) { None } else { Some(visit.clone()) };
+                r.visit = if self.rng.chance(0.15) {
+                    None
+                } else {
+                    Some(visit.clone())
+                };
                 r.ttfb = self.rng.range(200, 1_500);
                 r.total = r.ttfb + 300;
                 if k == 0 && self.rng.chance(0.3) {
@@ -1014,7 +2161,12 @@ impl Gen {
             }
         }
         // One slow answer and two server errors from the proxy.
-        if let Some(last) = self.rows.iter_mut().rev().find(|r| r.class.as_deref() == Some("human") && r.kind == "page") {
+        if let Some(last) = self
+            .rows
+            .iter_mut()
+            .rev()
+            .find(|r| r.class.as_deref() == Some("human") && r.kind == "page")
+        {
             last.ttfb = 2_400_000;
             last.total = 2_480_000;
         }
@@ -1027,7 +2179,7 @@ impl Gen {
             r.kind = "error".into();
             r.content_type = Some("text/plain".into());
             r.resp_bytes = 24;
-            r.ip = "73.12.4.9".into();
+            r.client = "73.12.4.0/24|errors".into();
             r.conn_id = self.uuid(ts);
             r.conn_seq = 1;
             r.class = Some("human".into());
@@ -1046,9 +2198,23 @@ impl Gen {
         type Outcome = (&'static str, Option<&'static str>, Option<&'static str>);
         let outcomes: &[(Outcome, u32)] = &[
             (("no_data", None, None), 35),
-            (("not_tls", None, Some("474554202f20485454502f312e310d0a486f73743a20")), 12),
+            (
+                (
+                    "not_tls",
+                    None,
+                    Some("474554202f20485454502f312e310d0a486f73743a20"),
+                ),
+                12,
+            ),
             (("not_tls", None, Some("5353482d322e302d476f0d0a")), 6),
-            (("handshake_failed", Some("no shared signature algorithms"), None), 8),
+            (
+                (
+                    "handshake_failed",
+                    Some("no shared signature algorithms"),
+                    None,
+                ),
+                8,
+            ),
             (("handshake_failed", Some("unknown server name"), None), 7),
             (("hello_timeout", None, None), 9),
             (("handshake_timeout", None, None), 4),
@@ -1057,22 +2223,31 @@ impl Gen {
         ];
         for _ in 0..260 {
             let ((outcome, error, first), _) = {
-                let o = *self.rng.weighted(&outcomes.iter().map(|x| (x.0, x.1)).collect::<Vec<_>>());
+                let o = *self
+                    .rng
+                    .weighted(&outcomes.iter().map(|x| (x.0, x.1)).collect::<Vec<_>>());
                 (o, 0)
             };
             let ts = self.when();
             let id = self.uuid(ts);
             let (org, asn, country, prefix) = *self.rng.pick(PROBE_NETS);
-            let ip = self.ip(prefix);
+            let client = self.client(prefix);
             let known = !self.rng.chance(0.05);
-            let with_hello = matches!(outcome, "closed_before_request" | "handshake_failed" | "http_error");
+            let with_hello = matches!(
+                outcome,
+                "closed_before_request" | "handshake_failed" | "http_error"
+            );
             self.conns.push(SilentConn {
                 id,
                 ts,
-                ip,
+                client,
                 outcome,
                 sni: if with_hello {
-                    Some(if error == Some("unknown server name") { "198.51.100.1" } else { SITES[self.rng.range(0, 6) as usize].host })
+                    Some(if error == Some("unknown server name") {
+                        "198.51.100.1"
+                    } else {
+                        SITES[self.rng.range(0, 6) as usize].host
+                    })
                 } else {
                     None
                 },
@@ -1105,7 +2280,7 @@ impl Gen {
         r.kind = "page".into();
         r.content_type = Some("text/html".into());
         r.resp_bytes = 1_840;
-        r.ip = "203.0.113.66".into();
+        r.client = "203.0.113.0/24|hostile".into();
         r.port = 40000;
         r.conn_id = self.uuid(ts);
         r.conn_seq = 1;
@@ -1140,9 +2315,10 @@ impl Gen {
     fn raw(&self, r: &Row) -> Value {
         let mut headers: Vec<(String, String)> = Vec::new();
         if let Some(h) = &r.host
-            && r.http != "HTTP/2" {
-                headers.push(("host".into(), h.clone()));
-            }
+            && r.http != "HTTP/2"
+        {
+            headers.push(("host".into(), h.clone()));
+        }
         if let Some(ua) = &r.ua {
             headers.push(("user-agent".into(), ua.clone()));
         }
@@ -1159,11 +2335,32 @@ impl Gen {
         }
         headers.push(("accept-encoding".into(), "gzip, deflate, br, zstd".into()));
         if r.chromium {
-            headers.push(("sec-ch-ua".into(), "\"Chromium\";v=\"131\", \"Not_A Brand\";v=\"24\"".into()));
-            headers.push(("sec-ch-ua-mobile".into(), if r.device.as_deref() == Some("mobile") { "?1" } else { "?0" }.into()));
-            headers.push(("sec-ch-ua-platform".into(), format!("\"{}\"", r.os.clone().unwrap_or_default())));
+            headers.push((
+                "sec-ch-ua".into(),
+                "\"Chromium\";v=\"131\", \"Not_A Brand\";v=\"24\"".into(),
+            ));
+            headers.push((
+                "sec-ch-ua-mobile".into(),
+                if r.device.as_deref() == Some("mobile") {
+                    "?1"
+                } else {
+                    "?0"
+                }
+                .into(),
+            ));
+            headers.push((
+                "sec-ch-ua-platform".into(),
+                format!("\"{}\"", r.os.clone().unwrap_or_default()),
+            ));
         }
-        for (k, v) in [("sec-fetch-site", &r.sfs), ("sec-fetch-mode", &r.sfm), ("sec-fetch-dest", &r.sfd), ("sec-fetch-user", &r.sfu), ("referer", &r.referer), ("range", &r.range)] {
+        for (k, v) in [
+            ("sec-fetch-site", &r.sfs),
+            ("sec-fetch-mode", &r.sfm),
+            ("sec-fetch-dest", &r.sfd),
+            ("sec-fetch-user", &r.sfu),
+            ("referer", &r.referer),
+            ("range", &r.range),
+        ] {
             if let Some(v) = v {
                 headers.push((k.into(), v.clone()));
             }
@@ -1176,25 +2373,37 @@ impl Gen {
             resp_headers.push(("content-type".into(), ct.clone()));
         }
         if r.status == 206 {
-            let start = r.range.as_deref().and_then(|h| crate::overview::parse_range(h, r.size)).map(|x| x.0).unwrap_or(0);
+            let start = r
+                .range
+                .as_deref()
+                .and_then(|h| crate::overview::parse_range(h, r.size))
+                .map(|x| x.0)
+                .unwrap_or(0);
             let size = r.size.unwrap_or(0);
             let end = (size - 1).max(start);
-            resp_headers.push(("content-range".into(), format!("bytes {start}-{end}/{size}")));
+            resp_headers.push((
+                "content-range".into(),
+                format!("bytes {start}-{end}/{size}"),
+            ));
             resp_headers.push(("content-length".into(), (end - start + 1).to_string()));
         } else {
-            resp_headers.push(("content-length".into(), r.size.unwrap_or(r.resp_bytes).to_string()));
+            resp_headers.push((
+                "content-length".into(),
+                r.size.unwrap_or(r.resp_bytes).to_string(),
+            ));
         }
         resp_headers.push(("accept-ranges".into(), "bytes".into()));
         let mut v = json!({
-            "v": 1,
+            "v": 2,
             "kind": "request",
             "id": r.id,
             "node": r.node,
             "ts": r.ts,
             "conn": {
-                "id": r.conn_id, "ip": r.ip, "port": r.port, "local_ip": "198.51.100.1",
+                "id": r.conn_id, "net": block_of(&r.client), "port": r.port, "local_ip": "198.51.100.1",
                 "local_port": if r.tls { 443 } else { 80 }, "accepted_ts": r.ts - 40_000, "seq": r.conn_seq
             },
+            "visitor": Self::visitor(r),
             "req": {
                 "method": r.method, "scheme": r.scheme, "authority": r.host, "path": r.path,
                 "version": r.http, "headers": headers, "body_bytes": 0
@@ -1208,11 +2417,34 @@ impl Gen {
         if let Some(q) = &r.query {
             v["req"]["query"] = json!(q);
         }
+        let place = r.place.as_ref();
+        let mut origin = serde_json::Map::new();
+        for (k, val) in [
+            ("country", r.country.as_ref().map(|c| json!(c))),
+            ("region", place.and_then(|p| p.region).map(|x| json!(x))),
+            ("city", place.and_then(|p| p.city).map(|x| json!(x))),
+            ("lat", place.map(|p| json!(p.lat))),
+            ("lon", place.map(|p| json!(p.lon))),
+            ("timezone", place.map(|p| json!(p.tz))),
+            ("continent", place.map(|p| json!(p.continent))),
+            ("asn", r.asn.map(|x| json!(x))),
+            ("as_org", r.org.as_ref().map(|x| json!(x))),
+        ] {
+            if let Some(val) = val {
+                origin.insert(k.into(), val);
+            }
+        }
+        if !origin.is_empty() {
+            v["origin"] = Value::Object(origin);
+        }
+        if let (Some((operator, verdict)), Some(name)) = (r.crawler, &r.name) {
+            v["crawler"] = json!({ "name": name, "operator": operator, "verdict": verdict });
+        }
         if let Some((ttl, win, mss, opts, _)) = &r.syn {
             v["syn"] = json!({
-                "ip_version": if r.ip.contains(':') { 6 } else { 4 }, "ttl": ttl, "df": true, "ecn": false,
+                "ip_version": if r.client.contains(':') { 6 } else { 4 }, "ttl": ttl, "df": true, "ecn": false,
                 "window": win, "mss": mss, "wscale": 6, "sack": true, "timestamps": opts.contains("ts"),
-                "options": opts, "raw": "4500003c1c4640003406b1e6c0a80001c0a800c7d4310050a6b9c55a00000000a002ffff6a2d0000020405b40402080a00b8d0e60000000001030306"
+                "options": opts, "raw": "4500003c1c4640003406b1e6c0a80000c0a800c7d4310050a6b9c55a00000000a002ffff6a2d0000020405b40402080a00b8d0e60000000001030306"
             });
         }
         if r.tls {
@@ -1247,6 +2479,15 @@ impl Gen {
         v
     }
 
+    fn visitor(r: &Row) -> String {
+        stand_in(
+            r.ts,
+            r.site.as_deref().unwrap_or(""),
+            &r.client,
+            r.ua.as_deref().unwrap_or(""),
+        )
+    }
+
     fn write(&mut self, tx: &rusqlite::Transaction<'_>) -> rusqlite::Result<()> {
         self.rows.sort_by_key(|r| r.ts);
         // Recompute connection sequence by connection, in time order.
@@ -1257,17 +2498,20 @@ impl Gen {
             r.conn_seq = *s;
         }
         const COLS: &str = "id, ts, day, node, site, handler, host, method, path, query, scheme, http_version, status, \
-            req_bytes, resp_bytes, resp_completed, ttfb_us, total_us, content_type, kind, ip, port, conn_id, conn_seq, \
+            req_bytes, resp_bytes, resp_completed, ttfb_us, total_us, content_type, kind, net, visitor, port, conn_id, conn_seq, \
             ua, referer, referer_host, accept_language, sec_fetch_site, sec_fetch_mode, sec_fetch_dest, sec_fetch_user, \
             range_header, conditional, utm_source, utm_medium, utm_campaign, agent_class, agent_name, browser, \
             browser_version, os, device, country, region, city, lat, lon, timezone, asn, as_org, network_kind, \
             tls_version, tls_cipher, alpn, sni, ja3_hash, ja4, h2_fingerprint, syn_ttl, syn_window, syn_mss, syn_options, \
             os_guess, rtt_us, visit_id, raw, os_version, referer_kind, accept, accept_encoding, local_port, continent, \
-            tls_handshake_us, tls_ech, min_rtt_us, total_retrans";
+            tls_handshake_us, tls_ech, min_rtt_us, total_retrans, crawler_verdict, crawler_operator";
         let n = COLS.split(',').count();
         let sql = format!(
             "INSERT INTO requests ({COLS}) VALUES ({})",
-            (1..=n).map(|i| format!("?{i}")).collect::<Vec<_>>().join(", ")
+            (1..=n)
+                .map(|i| format!("?{i}"))
+                .collect::<Vec<_>>()
+                .join(", ")
         );
         let mut stmt = tx.prepare(&sql)?;
         let t = |s: &Option<String>| s.clone().map(Sql::Text).unwrap_or(Sql::Null);
@@ -1299,7 +2543,8 @@ impl Gen {
                 i(r.total),
                 t(&r.content_type),
                 ts_(&r.kind),
-                ts_(&r.ip),
+                ts_(block_of(&r.client)),
+                Sql::Text(Self::visitor(r)),
                 i(r.port),
                 ts_(&r.conn_id),
                 i(r.conn_seq),
@@ -1330,10 +2575,18 @@ impl Gen {
                 t(&place.map(|p| p.tz.to_string())),
                 oi(r.asn),
                 t(&r.org),
-                t(&r.net),
+                t(&r.net_kind),
                 if r.tls { ts_("TLSv1.3") } else { Sql::Null },
-                if r.tls { ts_("TLS13_AES_128_GCM_SHA256") } else { Sql::Null },
-                if r.tls { ts_(if r.http == "HTTP/2" { "h2" } else { "http/1.1" }) } else { Sql::Null },
+                if r.tls {
+                    ts_("TLS13_AES_128_GCM_SHA256")
+                } else {
+                    Sql::Null
+                },
+                if r.tls {
+                    ts_(if r.http == "HTTP/2" { "h2" } else { "http/1.1" })
+                } else {
+                    Sql::Null
+                },
                 if r.tls { t(&r.host) } else { Sql::Null },
                 t(&r.ja3),
                 t(&r.ja4),
@@ -1348,7 +2601,11 @@ impl Gen {
                 Sql::Text(raw),
                 t(&r.os_version),
                 t(&r.referer_kind),
-                ts_(if r.kind == "page" { "text/html,application/xhtml+xml" } else { "*/*" }),
+                ts_(if r.kind == "page" {
+                    "text/html,application/xhtml+xml"
+                } else {
+                    "*/*"
+                }),
                 ts_("gzip, deflate, br"),
                 i(if r.tls { 443 } else { 80 }),
                 t(&place.map(|p| p.continent.to_string())),
@@ -1356,6 +2613,8 @@ impl Gen {
                 if r.tls { i(0) } else { Sql::Null },
                 oi(r.rtt.map(|v| v * 9 / 10)),
                 oi(r.rtt.map(|_| 0)),
+                t(&r.crawler.map(|c| c.1.to_string())),
+                t(&r.crawler.map(|c| c.0.to_string())),
             ];
             stmt.execute(params_from_iter(vals))?;
         }
@@ -1364,7 +2623,9 @@ impl Gen {
         // Visits from the requests.
         struct V {
             site: Option<String>,
-            ip: String,
+            block: String,
+            visitor: String,
+            verdict: Option<&'static str>,
             ua: Option<String>,
             class: Option<String>,
             name: Option<String>,
@@ -1387,7 +2648,7 @@ impl Gen {
             assets: bool,
             asn: Option<i64>,
             org: Option<String>,
-            net: Option<String>,
+            net_kind: Option<String>,
             bytes: i64,
             probes: i64,
         }
@@ -1396,7 +2657,9 @@ impl Gen {
             let Some(id) = &r.visit else { continue };
             let v = visits.entry(id.clone()).or_insert_with(|| V {
                 site: r.site.clone(),
-                ip: r.ip.clone(),
+                block: block_of(&r.client).to_string(),
+                visitor: Self::visitor(r),
+                verdict: None,
                 ua: r.ua.clone(),
                 class: r.class.clone(),
                 name: r.name.clone(),
@@ -1406,8 +2669,14 @@ impl Gen {
                 pages: 0,
                 entry: None,
                 exit: None,
-                referer: r.referer.clone().filter(|_| r.referer_kind.as_deref() != Some("self")),
-                referer_host: r.referer_host.clone().filter(|_| r.referer_kind.as_deref() != Some("self")),
+                referer: r
+                    .referer
+                    .clone()
+                    .filter(|_| r.referer_kind.as_deref() != Some("self")),
+                referer_host: r
+                    .referer_host
+                    .clone()
+                    .filter(|_| r.referer_kind.as_deref() != Some("self")),
                 referer_kind: r.referer_kind.clone(),
                 utm: r.utm.clone(),
                 country: r.country.clone(),
@@ -1419,12 +2688,17 @@ impl Gen {
                 assets: false,
                 asn: r.asn,
                 org: r.org.clone(),
-                net: r.net.clone(),
+                net_kind: r.net_kind.clone(),
                 bytes: 0,
                 probes: 0,
             });
             v.requests += 1;
             v.last = v.last.max(r.ts);
+            if let Some((_, verdict)) = r.crawler
+                && (v.verdict.is_none() || verdict == "impostor")
+            {
+                v.verdict = Some(verdict);
+            }
             v.bytes += r.resp_bytes;
             if r.class.as_deref() == Some("probe") {
                 v.probes += 1;
@@ -1447,17 +2721,17 @@ impl Gen {
             }
         }
         let mut stmt = tx.prepare(
-            "INSERT INTO visits (id, site, ip, ua, agent_class, agent_name, started_ts, last_ts, requests, pages, \
+            "INSERT INTO visits (id, site, net, ua, agent_class, agent_name, started_ts, last_ts, requests, pages, \
              entry_path, exit_path, entry_referer, entry_referer_host, utm_source, utm_campaign, country, region, city, \
              browser, os, device, loaded_assets, utm_medium, entry_referer_kind, asn, as_org, network_kind, resp_bytes, \
-             probe_requests) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, \
-             ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30)",
+             probe_requests, visitor, crawler_verdict) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, \
+             ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32)",
         )?;
         for (id, v) in &visits {
             stmt.execute(params_from_iter(vec![
                 Sql::Text(id.clone()),
                 t(&v.site),
-                Sql::Text(v.ip.clone()),
+                Sql::Text(v.block.clone()),
                 t(&v.ua),
                 t(&v.class),
                 t(&v.name),
@@ -1482,25 +2756,32 @@ impl Gen {
                 t(&v.referer_kind),
                 oi(v.asn),
                 t(&v.org),
-                t(&v.net),
+                t(&v.net_kind),
                 Sql::Integer(v.bytes),
                 Sql::Integer(v.probes),
+                Sql::Text(v.visitor.clone()),
+                t(&v.verdict.map(String::from)),
             ]))?;
         }
         drop(stmt);
 
         let mut stmt = tx.prepare(
-            "INSERT INTO connections (id, ts, day, node, ip, port, local_port, outcome, sni, ja4, bytes_in, duration_us, \
-             country, asn, as_org, raw, error, first_bytes) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, \
-             ?14, ?15, ?16, ?17, ?18)",
+            "INSERT INTO connections (id, ts, day, node, net, port, local_port, outcome, sni, ja4, bytes_in, duration_us, \
+             country, asn, as_org, raw, error, first_bytes, visitor) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, \
+             ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
         )?;
         for c in &self.conns {
             let (y, m, d) = crate::fmt::civil(c.ts.div_euclid(DAY));
+            let visitor = stand_in(c.ts, "", &c.client, "");
             let mut raw = json!({
-                "v": 1, "kind": "connection", "id": c.id, "node": "ash", "ts": c.ts,
-                "conn": { "id": c.id, "ip": c.ip, "port": 51000, "local_ip": "198.51.100.1", "local_port": 443, "accepted_ts": c.ts, "seq": 0 },
+                "v": 2, "kind": "connection", "id": c.id, "node": "ash", "ts": c.ts,
+                "conn": { "id": c.id, "net": block_of(&c.client), "port": 51000, "local_ip": "198.51.100.1", "local_port": 443, "accepted_ts": c.ts, "seq": 0 },
+                "visitor": visitor,
                 "end": { "outcome": c.outcome, "duration_us": c.duration, "bytes_in": c.bytes_in }
             });
+            if let (Some(country), Some(asn), Some(org)) = (c.country, c.asn, c.org) {
+                raw["origin"] = json!({ "country": country, "asn": asn, "as_org": org });
+            }
             if let Some(e) = c.error {
                 raw["end"]["error"] = json!(e);
             }
@@ -1515,7 +2796,7 @@ impl Gen {
                 Sql::Integer(c.ts),
                 Sql::Text(format!("{y:04}-{m:02}-{d:02}")),
                 Sql::Text("ash".into()),
-                Sql::Text(c.ip.clone()),
+                Sql::Text(block_of(&c.client).into()),
                 Sql::Integer(51000),
                 Sql::Integer(443),
                 Sql::Text(c.outcome.into()),
@@ -1528,7 +2809,10 @@ impl Gen {
                 c.org.map(|s| Sql::Text(s.into())).unwrap_or(Sql::Null),
                 Sql::Text(raw.to_string()),
                 c.error.map(|s| Sql::Text(s.into())).unwrap_or(Sql::Null),
-                c.first_bytes.map(|s| Sql::Text(s.into())).unwrap_or(Sql::Null),
+                c.first_bytes
+                    .map(|s| Sql::Text(s.into()))
+                    .unwrap_or(Sql::Null),
+                Sql::Text(visitor),
             ]))?;
         }
         drop(stmt);
@@ -1536,7 +2820,10 @@ impl Gen {
             "INSERT INTO ingested_objects (key, records, ingested_ts) VALUES ('fixture', ?1, ?2)",
             rusqlite::params![(self.rows.len() + self.conns.len()) as i64, self.now],
         )?;
-        tx.execute("INSERT INTO meta (k, v) VALUES ('source', 'door-ui fixture')", [])?;
+        tx.execute(
+            "INSERT INTO meta (k, v) VALUES ('source', 'door-ui fixture')",
+            [],
+        )?;
         self.summary.requests = self.rows.len();
         self.summary.visits = visits.len();
         self.summary.connections = self.conns.len();

@@ -2,6 +2,10 @@
 //! without real traffic. Everything is derived from a fixed seed, so the same end time always
 //! gives the same database.
 //!
+//! The records are in the current shape: an address block, a visitor stand-in that changes from
+//! one UTC day to the next for the same person, the location answer, and crawler verdicts,
+//! including crawler names used from addresses their operators do not list.
+//!
 //! ```no_run
 //! door_analysis::fixtures::write_database(std::path::Path::new("analysis.sqlite3")).unwrap();
 //! ```
@@ -10,12 +14,12 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use door_record::{
-    Conn, ConnEnd, H2, Hello, Kind, Record, Req, Resp, Route, SCHEMA_VERSION, Syn, TcpStats, Tls,
+    Conn, ConnEnd, Crawler, H2, Hello, Kind, Origin, Record, Req, Resp, Route, SCHEMA_VERSION, Syn,
+    TcpStats, Tls, net_of,
 };
 
 use crate::AnalysisError;
 use crate::derive::day_of;
-use crate::geo::{Geo, GeoInfo};
 use crate::ingest;
 
 /// 2026-12-08T00:00:00Z: the default end of the fixture week.
@@ -50,10 +54,9 @@ pub fn write_database_ending(path: &Path, end_ts: i64) -> Result<FixtureSummary,
         }
     }
     let mut conn = ingest::open_db(path)?;
-    let geo = geo_table();
     let mut summary = FixtureSummary::default();
     for (key, data) in batches("records/v1", &records(end_ts)) {
-        let r = ingest::ingest_object(&mut conn, &geo, &key, &data, end_ts)?;
+        let r = ingest::ingest_object(&mut conn, None, &key, &data, end_ts)?;
         summary.objects += 1;
         summary.requests += r.requests;
         summary.connections += r.connections;
@@ -357,29 +360,64 @@ const NETWORKS: &[Network] = &[
     ),
 ];
 
-fn geo_table() -> Geo {
-    Geo::Table(
-        NETWORKS
-            .iter()
-            .map(|(prefix, country, region, city, lat, lon, asn, org)| {
-                (
-                    (*prefix).to_string(),
-                    GeoInfo {
-                        country: Some((*country).into()),
-                        region: Some((*region).into()),
-                        city: Some((*city).into()),
-                        lat: Some(*lat),
-                        lon: Some(*lon),
-                        timezone: None,
-                        continent: None,
-                        asn: Some(*asn),
-                        as_org: Some((*org).into()),
-                        network_kind: "unknown",
-                    },
-                )
-            })
-            .collect(),
-    )
+/// The location answer the server would have recorded for `ip`.
+fn origin_of(ip: &str) -> Option<Origin> {
+    let (_, country, region, city, lat, lon, asn, org) =
+        NETWORKS.iter().find(|n| ip.starts_with(n.0))?;
+    Some(Origin {
+        country: Some((*country).into()),
+        region: Some((*region).into()),
+        city: Some((*city).into()),
+        lat: Some(*lat),
+        lon: Some(*lon),
+        timezone: None,
+        continent: None,
+        asn: Some(*asn),
+        as_org: Some((*org).into()),
+    })
+}
+
+/// The block the server would have recorded for `ip`.
+fn net(ip: &str) -> String {
+    ip.parse().map(net_of).unwrap_or_default()
+}
+
+/// A stand-in shaped like the server's: 32 hex characters, the same for one address, user agent
+/// and site on one UTC day, unrelated from one day to the next.
+fn visitor(ts: i64, site: &str, ip: &str, ua: &str) -> String {
+    let text = format!("{}|{site}|{ip}|{ua}", day_of(ts));
+    format!("{:016x}{:016x}", hash(&text), hash(&format!("{text}|2")))
+}
+
+/// Crawlers whose operators publish the addresses they crawl from:
+/// (lowercase user agent part, name, operator, published networks).
+const PUBLISHED: &[(&str, &str, &str, &[&str])] = &[
+    ("googlebot", "Googlebot", "Google", &["66.249."]),
+    ("bingbot", "bingbot", "Microsoft", &["20.171."]),
+    ("gptbot", "GPTBot", "OpenAI", &["20.171."]),
+    ("oai-searchbot", "OAI-SearchBot", "OpenAI", &["20.171."]),
+    ("chatgpt-user", "ChatGPT-User", "OpenAI", &["20.171."]),
+    ("perplexitybot", "PerplexityBot", "Perplexity", &["52.70."]),
+    ("amazonbot", "Amazonbot", "Amazon", &["52.70."]),
+];
+
+/// What the server would have found checking `ua` from `ip` at `ts`: the operators' lists are
+/// fetched a few hours into the first day, so requests before that are unchecked.
+fn crawler_of(ua: &str, ip: &str, ts: i64, checked_from: i64) -> Option<Crawler> {
+    let lower = ua.to_ascii_lowercase();
+    let (_, name, operator, nets) = PUBLISHED.iter().find(|p| lower.contains(p.0))?;
+    let verdict = if ts < checked_from {
+        Crawler::UNCHECKED
+    } else if nets.iter().any(|n| ip.starts_with(n)) {
+        Crawler::REAL
+    } else {
+        Crawler::IMPOSTOR
+    };
+    Some(Crawler {
+        name: (*name).into(),
+        operator: (*operator).into(),
+        verdict: verdict.into(),
+    })
 }
 
 fn ip_in(rng: &mut Rng, prefix: &str) -> String {
@@ -650,6 +688,23 @@ const CRAWLERS: &[(Client, &[&str], u64)] = &[
         &["66.249."],
         20,
     ),
+    // Someone using Google's and OpenAI's crawler names from rented servers.
+    (
+        agent(
+            "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)",
+            PY_JA4,
+        ),
+        &["5.9.", "185.191."],
+        4,
+    ),
+    (
+        agent(
+            "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; GPTBot/1.2; +https://openai.com/gptbot)",
+            PY_JA4,
+        ),
+        &["165.227."],
+        3,
+    ),
     (
         agent(
             "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; bingbot/2.0; +http://www.bing.com/bingbot.htm) Chrome/116.0.1938.76 Safari/537.36",
@@ -802,6 +857,8 @@ struct Gen {
     rng: Rng,
     seq: u64,
     out: Vec<Record>,
+    /// When the crawler lists had been fetched.
+    checked_from: i64,
 }
 
 impl Gen {
@@ -926,13 +983,17 @@ impl Gen {
             ts,
             conn: Conn {
                 id: conn_id.into(),
-                ip: ip.into(),
+                net: net(ip),
+                v1_ip: None,
                 port: 40_000 + self.rng.below(25_000) as u16,
                 local_ip: "198.51.100.10".into(),
                 local_port: 443,
                 accepted_ts: ts - 50_000,
                 seq,
             },
+            visitor: Some(visitor(ts, site.name, ip, client.ua)),
+            origin: origin_of(ip),
+            crawler: crawler_of(client.ua, ip, ts, self.checked_from),
             syn: Some(Syn {
                 ip_version: if ip.contains(':') { 6 } else { 4 },
                 ttl: client.syn.0 - (hash(ip) % 20) as u8,
@@ -1028,13 +1089,17 @@ impl Gen {
             ts,
             conn: Conn {
                 id: conn_id,
-                ip: ip.into(),
+                net: net(ip),
+                v1_ip: None,
                 port: 30_000 + self.rng.below(30_000) as u16,
                 local_ip: "198.51.100.10".into(),
                 local_port: *self.rng.pick(&[443, 80]),
                 accepted_ts: ts,
                 seq: 0,
             },
+            visitor: Some(visitor(ts, "", ip, "")),
+            origin: origin_of(ip),
+            crawler: None,
             syn: Some(Syn {
                 ip_version: 4,
                 ttl: 240,
@@ -1062,12 +1127,13 @@ impl Gen {
 
 /// The fixture records for the seven days before `end_ts`, in no particular order.
 pub fn records(end_ts: i64) -> Vec<Record> {
+    let start = end_ts - 7 * DAY_US;
     let mut g = Gen {
         rng: Rng(0x00d0_0a11_a175_1500),
         seq: 0,
         out: Vec::new(),
+        checked_from: start + 5 * 3_600 * 1_000_000,
     };
-    let start = end_ts - 7 * DAY_US;
     let human_nets: &[&str] = &[
         "73.15.",
         "98.42.",
@@ -1078,16 +1144,32 @@ pub fn records(end_ts: i64) -> Vec<Record> {
         "49.36.",
         "128.32.",
     ];
+    // People who come back most days from the same address and browser. Their stand-in is new
+    // each day, as the server's is.
+    let regulars: Vec<(&Site, &Client, String)> = (0..4)
+        .map(|_| {
+            let site = g.rng.pick(SITES);
+            let client = g.rng.pick(BROWSERS);
+            let net = *g.rng.pick(human_nets);
+            (site, client, ip_in(&mut g.rng, net))
+        })
+        .collect();
 
     for day in 0..7 {
         let day_start = start + day * DAY_US;
         // People: around forty visits a day, busier in the afternoon UTC.
         let visits = 32 + g.rng.below(16);
-        for _ in 0..visits {
-            let site = g.rng.pick(SITES);
-            let client = g.rng.pick(BROWSERS);
-            let net = *g.rng.pick(human_nets);
-            let ip = ip_in(&mut g.rng, net);
+        for n in 0..visits {
+            let regular = regulars.get(n as usize).filter(|_| g.rng.chance(75));
+            let (site, client, ip) = match regular {
+                Some((site, client, ip)) => (*site, *client, ip.clone()),
+                None => {
+                    let site = g.rng.pick(SITES);
+                    let client = g.rng.pick(BROWSERS);
+                    let net = *g.rng.pick(human_nets);
+                    (site, client, ip_in(&mut g.rng, net))
+                }
+            };
             let mut ts =
                 day_start + g.rng.range(6 * 60, 23 * 60) * MIN_US + g.rng.range(0, 60_000_000);
             let roll = g.rng.below(100);
@@ -1396,6 +1478,44 @@ mod tests {
             )
             .unwrap();
         assert_eq!(sites, 5);
+        let verdicts: Vec<(String, String, i64)> = conn
+            .prepare(
+                "SELECT crawler_verdict, agent_class, count(*) FROM requests \
+                 WHERE crawler_verdict IS NOT NULL GROUP BY 1, 2 ORDER BY 1, 2",
+            )
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        for want in ["real", "impostor", "unchecked"] {
+            assert!(verdicts.iter().any(|v| v.0 == want), "{verdicts:?}");
+        }
+        assert!(
+            verdicts
+                .iter()
+                .all(|v| (v.0 == "impostor") == (v.1 == "probe")),
+            "{verdicts:?}"
+        );
+        // A regular's stand-in is new every day.
+        let most_days: i64 = conn
+            .query_row(
+                "SELECT max(days) FROM (SELECT net, ua, site, count(DISTINCT day) AS days, \
+                 count(DISTINCT visitor) AS marks FROM requests WHERE agent_class = 'human' \
+                 GROUP BY 1, 2, 3 HAVING days = marks)",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(most_days >= 4, "{most_days}");
+        let missing: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM requests WHERE net IS NULL OR visitor IS NULL",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(missing, 0);
         assert!(days >= 7);
         assert!(countries >= 5);
         assert!(visits > 300);

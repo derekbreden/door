@@ -17,7 +17,10 @@ fn app(path: &Path) -> axum::Router {
     })
 }
 
-async fn call(app: &axum::Router, req: Request<Body>) -> (StatusCode, axum::http::HeaderMap, String) {
+async fn call(
+    app: &axum::Router,
+    req: Request<Body>,
+) -> (StatusCode, axum::http::HeaderMap, String) {
     let res = app.clone().oneshot(req).await.unwrap();
     let status = res.status();
     let headers = res.headers().clone();
@@ -69,15 +72,28 @@ async fn every_page_renders_with_the_fixture() {
     for uri in PAGES {
         let (status, headers, body) = get(&app, uri).await;
         assert_eq!(status, StatusCode::OK, "{uri}: {body}");
-        assert!(body.starts_with("<!doctype html>") || uri.starts_with("/live"), "{uri}");
-        let csp = headers.get("content-security-policy").unwrap().to_str().unwrap();
-        assert!(csp.contains("default-src 'none'") && csp.contains("sha256-"), "{uri}");
+        assert!(
+            body.starts_with("<!doctype html>") || uri.starts_with("/live"),
+            "{uri}"
+        );
+        let csp = headers
+            .get("content-security-policy")
+            .unwrap()
+            .to_str()
+            .unwrap();
+        assert!(
+            csp.contains("default-src 'none'") && csp.contains("sha256-"),
+            "{uri}"
+        );
         assert!(!csp.contains("unsafe-inline"));
         assert_eq!(headers.get("x-frame-options").unwrap(), "DENY");
         assert_eq!(headers.get("referrer-policy").unwrap(), "no-referrer");
         assert_eq!(headers.get("cache-control").unwrap(), "no-store");
         assert!(headers.get("set-cookie").is_none());
-        assert!(!body.contains("http://") || !body.contains("<link"), "{uri}");
+        assert!(
+            !body.contains("http://") || !body.contains("<link"),
+            "{uri}"
+        );
     }
     for uri in [
         format!("/visits/{}", summary.person_visit),
@@ -131,7 +147,10 @@ async fn a_missing_database_says_so() {
     let (status, _, body) = get(&app, "/health").await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     assert!(body.contains("missing"));
-    assert!(!dir.path().join("absent.sqlite3").exists(), "the UI must never create the database");
+    assert!(
+        !dir.path().join("absent.sqlite3").exists(),
+        "the UI must never create the database"
+    );
 }
 
 #[tokio::test]
@@ -174,7 +193,14 @@ async fn json_api() {
     let app = app(&path);
     let (status, headers, body) = get(&app, "/api/overview?range=30d").await;
     assert_eq!(status, StatusCode::OK);
-    assert!(headers.get("content-type").unwrap().to_str().unwrap().starts_with("application/json"));
+    assert!(
+        headers
+            .get("content-type")
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .starts_with("application/json")
+    );
     let v: serde_json::Value = serde_json::from_str(&body).unwrap();
     assert!(v["totals"]["people"].as_i64().unwrap() > 50);
     assert!(v["totals"]["ai_user"].as_i64().unwrap() > 0);
@@ -183,7 +209,11 @@ async fn json_api() {
     let (_, _, body) = get(&app, "/api/sites/sleepylighthouse?range=30d").await;
     let v: serde_json::Value = serde_json::from_str(&body).unwrap();
     let media = v["media"].as_array().unwrap();
-    assert!(media.iter().any(|m| m["path"] == "/media/trailer.mp4" && m["size"] == 48_000_000));
+    assert!(
+        media
+            .iter()
+            .any(|m| m["path"] == "/media/trailer.mp4" && m["size"] == 48_000_000)
+    );
 
     let post = |sql: &str| {
         Request::post("/api/query")
@@ -200,12 +230,23 @@ async fn json_api() {
     let v: serde_json::Value = serde_json::from_str(&body).unwrap();
     assert_eq!(v["rows"].as_array().unwrap().len(), 1_000);
     assert_eq!(v["truncated"], true);
-    for bad in ["DELETE FROM requests", "SELECT 1; SELECT 2", "ATTACH 'x' AS y", "PRAGMA table_info(requests)"] {
+    for bad in [
+        "DELETE FROM requests",
+        "SELECT 1; SELECT 2",
+        "ATTACH 'x' AS y",
+        "PRAGMA table_info(requests)",
+    ] {
         let (status, _, body) = call(&app, post(bad)).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}: {body}");
         assert!(body.contains("error"));
     }
-    let (status, _, _) = call(&app, Request::post("/api/query").body(Body::from("nope")).unwrap()).await;
+    let (status, _, _) = call(
+        &app,
+        Request::post("/api/query")
+            .body(Body::from("nope"))
+            .unwrap(),
+    )
+    .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     let (_, _, body) = get(&app, "/api/overview").await;
     let v: serde_json::Value = serde_json::from_str(&body).unwrap();
@@ -230,7 +271,11 @@ async fn ask_form_posts_and_refuses_writes() {
             .body(Body::from(body))
             .unwrap()
     };
-    let (status, _, body) = call(&app, form("SELECT agent_name, COUNT(*) FROM requests GROUP BY 1")).await;
+    let (status, _, body) = call(
+        &app,
+        form("SELECT agent_name, COUNT(*) FROM requests GROUP BY 1"),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
     assert!(body.contains("GPTBot"));
     let (status, _, body) = call(&app, form("DROP TABLE requests")).await;
@@ -259,7 +304,172 @@ fn fixture_is_deterministic() {
         .unwrap();
     assert_eq!(classes, 9);
     let ranged: i64 = conn
-        .query_row("SELECT COUNT(*) FROM requests WHERE range_header IS NOT NULL AND resp_completed = 0", [], |r| r.get(0))
+        .query_row(
+            "SELECT COUNT(*) FROM requests WHERE range_header IS NOT NULL AND resp_completed = 0",
+            [],
+            |r| r.get(0),
+        )
         .unwrap();
     assert!(ranged > 10);
+}
+
+/// Every place in `text` where an address inside one of `blocks` is written out in full rather
+/// than as the block: `73.12.4.9` for `73.12.4.0/24`, or `2600:1700:ab12::7` for
+/// `2600:1700:ab00::/40`.
+fn full_addresses(text: &str, blocks: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    for block in blocks {
+        let Some(base) = block.split('/').next() else {
+            continue;
+        };
+        let (stem, written) = if block.ends_with("/24") {
+            (base.trim_end_matches('0').to_string(), format!("{base}/24"))
+        } else {
+            (
+                base.trim_end_matches(':')
+                    .trim_end_matches("00")
+                    .to_string(),
+                block.clone(),
+            )
+        };
+        for (at, _) in text.match_indices(&stem) {
+            let before = text[..at].chars().next_back();
+            if before.is_some_and(|c| c.is_ascii_hexdigit() || c == '.' || c == ':') {
+                continue;
+            }
+            let rest = &text[at..];
+            if rest.starts_with(&written) {
+                continue;
+            }
+            let end = rest
+                .find(|c: char| !(c.is_ascii_hexdigit() || c == '.' || c == ':'))
+                .unwrap_or(rest.len());
+            out.push(rest[..end].to_string());
+        }
+    }
+    out
+}
+
+#[test]
+fn the_address_finder_finds_addresses() {
+    let blocks = vec![
+        "73.12.4.0/24".to_string(),
+        "2600:1700:ab00::/40".to_string(),
+    ];
+    assert_eq!(
+        full_addresses("from 73.12.4.9 and 73.12.4.0/24", &blocks),
+        vec!["73.12.4.9"]
+    );
+    assert_eq!(
+        full_addresses("2600:1700:ab00::/40 2600:1700:ab12::7", &blocks),
+        vec!["2600:1700:ab12::7"]
+    );
+    assert!(full_addresses("Chrome 131.0.0.0 · 173.12.4.9 · 12:30", &blocks).is_empty());
+}
+
+#[tokio::test]
+async fn no_page_shows_a_full_address() {
+    let (_dir, path, summary) = fixture_db();
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    let blocks: Vec<String> = conn
+        .prepare("SELECT net FROM requests UNION SELECT net FROM connections")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert!(
+        blocks.len() > 100 && blocks.iter().any(|b| b.ends_with("/40")),
+        "{}",
+        blocks.len()
+    );
+    for (table, col) in [
+        ("requests", "raw"),
+        ("connections", "raw"),
+        ("requests", "net"),
+        ("visits", "net"),
+        ("connections", "net"),
+    ] {
+        let texts: Vec<String> = conn
+            .prepare(&format!("SELECT {col} FROM {table}"))
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        for t in &texts {
+            assert!(full_addresses(t, &blocks).is_empty(), "{table}.{col}: {t}");
+        }
+    }
+    let app = app(&path);
+    let visits: Vec<String> = conn
+        .prepare("SELECT id FROM visits ORDER BY started_ts DESC LIMIT 40")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    let records: Vec<String> = conn
+        .prepare("SELECT id FROM requests ORDER BY ts DESC LIMIT 40")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    let mut uris: Vec<String> = PAGES.iter().map(|s| s.to_string()).collect();
+    uris.extend(
+        [
+            "/machines?range=all",
+            "/connections?range=all",
+            "/trouble?range=all",
+            "/?range=all",
+            "/live",
+        ]
+        .map(String::from),
+    );
+    uris.extend(visits.iter().map(|v| format!("/visits/{v}")));
+    uris.extend(records.iter().map(|r| format!("/records/{r}")));
+    uris.push(format!("/visits/{}", summary.person_visit));
+    uris.push(format!("/records/{}", summary.connection_record));
+    for e in crate::ask::EXAMPLES {
+        uris.push(format!("/ask?sql={}", crate::fmt::url(e.1)));
+    }
+    uris.push("/ask?sql=SELECT%20*%20FROM%20requests%20LIMIT%20200".into());
+    for uri in &uris {
+        let (status, _, body) = get(&app, uri).await;
+        assert_eq!(status, StatusCode::OK, "{uri}");
+        let found = full_addresses(&body, &blocks);
+        assert!(found.is_empty(), "{uri} shows {found:?}");
+    }
+    let (_, _, visit) = get(&app, &format!("/visits/{}", summary.person_visit)).await;
+    assert!(visit.contains("Address block") && visit.contains("The full address is not kept."));
+    assert!(visit.contains("Same-day visitor mark"));
+}
+
+#[tokio::test]
+async fn real_and_borrowed_crawler_names_are_told_apart() {
+    let (_dir, path, _) = fixture_db();
+    let app = app(&path);
+    let (_, _, body) = get(&app, "/machines?range=30d").await;
+    assert!(
+        body.contains("from Google’s published addresses"),
+        "a verified Googlebot"
+    );
+    assert!(
+        body.contains("not from Google’s published addresses"),
+        "a borrowed name"
+    );
+    assert!(body.contains("not from OpenAI’s published addresses"));
+    let probes = body.split("id=\"probe\"").nth(1).unwrap();
+    assert!(probes.contains("<b>Googlebot</b>") && probes.contains("not from Google’s"));
+    let bots = body
+        .split("id=\"bot\"")
+        .nth(1)
+        .unwrap()
+        .split("id=\"monitor\"")
+        .next()
+        .unwrap();
+    assert!(bots.contains("<b>Googlebot</b>") && !bots.contains("not from Google’s"));
+    let (_, _, overview) = get(&app, "/?range=30d").await;
+    assert_eq!(overview.matches("counted per day").count(), 1);
 }

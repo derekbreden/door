@@ -170,9 +170,10 @@ const AGENTS: &[(&str, &str, &str)] = &[
     ("google-safety", BOT, "Google-Safety"),
     ("googleproducer", BOT, "GoogleProducer"),
     ("google favicon", BOT, "Google Favicon"),
+    // Above bingbot: its user agent links to `bingbot.htm`.
+    ("adidxbot", BOT, "adidxbot"),
     ("bingbot", BOT, "bingbot"),
     ("bingpreview", BOT, "BingPreview"),
-    ("adidxbot", BOT, "adidxbot"),
     ("msnbot", BOT, "msnbot"),
     ("duckduckbot", BOT, "DuckDuckBot"),
     ("duckduckgo-favicons-bot", BOT, "DuckDuckGo-Favicons-Bot"),
@@ -629,6 +630,12 @@ mod tests {
             "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; bingbot/2.0; +http://www.bing.com/bingbot.htm) Chrome/116.0.1938.76 Safari/537.36",
             BOT,
             Some("bingbot"),
+        );
+        // Microsoft's ad crawler links to bingbot's page and is not bingbot.
+        check(
+            "Mozilla/5.0 (compatible; adidxbot/2.0; +http://www.bing.com/bingbot.htm)",
+            BOT,
+            Some("adidxbot"),
         );
         check(
             "DuckDuckBot/1.1; (+http://duckduckgo.com/duckduckbot.html)",

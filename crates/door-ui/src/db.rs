@@ -216,7 +216,11 @@ impl Range {
         let end = (now.div_euclid(bucket) + 1) * bucket;
         let start = end - bucket * count;
         Window {
-            start: if self == Range::All { i64::MIN / 2 } else { start },
+            start: if self == Range::All {
+                i64::MIN / 2
+            } else {
+                start
+            },
             end: i64::MAX / 2,
             chart_start: start,
             bucket,

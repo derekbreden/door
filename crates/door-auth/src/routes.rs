@@ -52,7 +52,8 @@ async fn guard(State(auth): State<Arc<Auth>>, req: Request, next: Next) -> Respo
     if let Some(ConnectInfo(addr)) = req.extensions().get::<ConnectInfo<SocketAddr>>()
         && !auth.limiter.allow(addr.ip(), Instant::now())
     {
-        tracing::info!(ip = %addr.ip(), "auth rate limit reached");
+        // The journal outlives the short list of recent addresses, so no address goes in it.
+        tracing::info!("auth rate limit reached");
         let mut resp = json_error(
             StatusCode::TOO_MANY_REQUESTS,
             "Too many attempts. Wait a minute and try again.",

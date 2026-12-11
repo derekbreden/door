@@ -3,7 +3,13 @@
 //! Batches are zstd-compressed NDJSON at `{prefix}/dt=YYYY-MM-DD/hh=HH/{node}-{unix_millis}-{random}.ndjson.zst`.
 //! [`Analysis::start`] opens the database and polls the store; each new object is written in
 //! one short transaction, so readers in other processes always see whole batches. The layout of
-//! the database is `schema.sql` ([`SCHEMA`]), the contract with the analysis site.
+//! the database is `schema.sql` ([`SCHEMA`]), the contract with the analysis site. A database
+//! built to an earlier layout is emptied when opened and rebuilt from the store.
+//!
+//! Nothing in the database holds a visitor's full address. Records written before version 2
+//! still carry one in memory ([`door_record::Conn::v1_ip`]); ingest uses it only for a location
+//! lookup and a stand-in that lasts as long as the process, and stores the record re-serialized
+//! without it.
 
 #![forbid(unsafe_code)]
 
@@ -27,13 +33,11 @@ use rusqlite::Connection;
 pub use agent::{AgentClass, classify_agent, classify_user_agent, is_probe_path};
 pub use derive::{os_guess, referer_kind, request_kind};
 pub use geo::{
-    ASN_FILE, CITY_FILE, GEO_ATTRIBUTION, GEO_ATTRIBUTION_URL, GeoInfo, ensure_geo_files,
+    ASN_FILE, CITY_FILE, GEO_ATTRIBUTION, GEO_ATTRIBUTION_URL, GeoInfo, Locator, ensure_geo_files,
     network_kind,
 };
 pub use ingest::VISIT_GAP_US;
 pub use ua::{UaInfo, parse_user_agent};
-
-use geo::Geo;
 
 /// The database layout.
 pub const SCHEMA: &str = include_str!("../schema.sql");
@@ -59,8 +63,10 @@ pub struct AnalysisOptions {
     pub prefix: String,
     /// Time between polls of the store, default 15 s.
     pub poll: Duration,
-    /// Directory holding `dbip-city-lite.mmdb` and `dbip-asn-lite.mmdb`; `None` disables lookups.
-    pub geo_dir: Option<PathBuf>,
+    /// Location lookups for records that arrived without an answer: those written before
+    /// version 2, and any whose lookup found nothing. Whoever owns it keeps it fresh with
+    /// [`Locator::refresh`]; `None` leaves such records unplaced.
+    pub locator: Option<Arc<Locator>>,
 }
 
 impl AnalysisOptions {
@@ -69,7 +75,7 @@ impl AnalysisOptions {
             db_path: db_path.into(),
             prefix: "records/v1".into(),
             poll: Duration::from_secs(15),
-            geo_dir: None,
+            locator: None,
         }
     }
 }
@@ -107,7 +113,7 @@ pub struct IngestReport {
 
 struct Writer {
     conn: Connection,
-    geo: Geo,
+    locator: Option<Arc<Locator>>,
 }
 
 struct Inner {
@@ -161,14 +167,13 @@ impl Analysis {
         options: AnalysisOptions,
     ) -> Result<Analysis, AnalysisError> {
         let db_path = options.db_path.clone();
-        let geo_dir = options.geo_dir.clone();
+        let locator = options.locator.clone();
         let (writer, status) = tokio::task::spawn_blocking(move || -> Result<_, AnalysisError> {
             let conn = ingest::open_db(&db_path)?;
             let (objects_ingested, records) = ingest::ingested_totals(&conn)?;
             let newest_record_ts = ingest::newest_ts(&conn)?;
-            let geo = Geo::open_dir(geo_dir.as_deref());
             Ok((
-                Writer { conn, geo },
+                Writer { conn, locator },
                 Status {
                     objects_ingested,
                     records,
@@ -271,12 +276,7 @@ impl Inner {
 
     async fn pass_inner(&self) -> Result<IngestReport, AnalysisError> {
         let mut report = IngestReport::default();
-        let newest = self
-            .with_writer(|w| {
-                w.geo.refresh();
-                ingest::newest_ts(&w.conn)
-            })
-            .await?;
+        let newest = self.with_writer(|w| ingest::newest_ts(&w.conn)).await?;
         let prefix = self.options.prefix.trim_matches('/').to_string();
         let days = self.days_to_list(&prefix, newest).await?;
         report.days_listed = days.len();
@@ -325,10 +325,10 @@ impl Inner {
             let key_for_write = key.clone();
             let result = self
                 .with_writer(move |w| {
-                    let Writer { conn, geo } = w;
+                    let Writer { conn, locator } = w;
                     ingest::ingest_object(
                         conn,
-                        geo,
+                        locator.as_deref(),
                         &key_for_write,
                         &bytes,
                         door_record::now_micros(),

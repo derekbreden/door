@@ -1,5 +1,9 @@
 -- The analysis database. It is a cache built from the record files in object storage and can be
 -- deleted and rebuilt at any time. door-analysis writes it; door-ui only reads it.
+--
+-- No column holds a visitor's full address. `net` is the block the address was in, `visitor`
+-- a stand-in that only groups one day's requests, and the location columns were looked up from
+-- the full address while the connection was open.
 
 CREATE TABLE IF NOT EXISTS requests (
   id               TEXT PRIMARY KEY,   -- record id (UUID v7)
@@ -23,7 +27,8 @@ CREATE TABLE IF NOT EXISTS requests (
   content_type     TEXT,               -- response content type without parameters
   kind             TEXT,               -- page | asset | media | download | data | redirect | error | other
 
-  ip               TEXT,
+  net              TEXT,               -- address block: 203.0.113.0/24 or 2001:db8:ab00::/40
+  visitor          TEXT,               -- same value: same address, user agent and site on one UTC day
   port             INTEGER,
   conn_id          TEXT,
   conn_seq         INTEGER,
@@ -42,8 +47,10 @@ CREATE TABLE IF NOT EXISTS requests (
   utm_medium       TEXT,
   utm_campaign     TEXT,
 
-  agent_class      TEXT,               -- human | bot | ai_train | ai_search | ai_user | preview | monitor | tool | probe | unknown
+  agent_class      TEXT,               -- human | bot | ai_train | ai_search | ai_user | preview | monitor | tool | probe | unknown; probe: attack paths, hosts this server does not answer for, or a crawler name used from addresses its operator does not list
   agent_name       TEXT,               -- GPTBot, Googlebot, Slackbot, curl, ... ; NULL for browsers
+  crawler_verdict  TEXT,               -- real | impostor | unchecked; NULL unless the user agent named a crawler whose operator publishes its addresses
+  crawler_operator TEXT,               -- who runs that crawler: Google, OpenAI, ...
   browser          TEXT,
   browser_version  TEXT,
   os               TEXT,
@@ -100,7 +107,8 @@ CREATE INDEX IF NOT EXISTS requests_ts ON requests (ts);
 CREATE INDEX IF NOT EXISTS requests_day_site ON requests (day, site);
 CREATE INDEX IF NOT EXISTS requests_site_path ON requests (site, path, ts);
 CREATE INDEX IF NOT EXISTS requests_visit ON requests (visit_id);
-CREATE INDEX IF NOT EXISTS requests_ip_ts ON requests (ip, ts);
+CREATE INDEX IF NOT EXISTS requests_visitor_ts ON requests (visitor, ts);
+CREATE INDEX IF NOT EXISTS requests_net_ts ON requests (net, ts);
 CREATE INDEX IF NOT EXISTS requests_agent ON requests (agent_class, ts);
 
 CREATE TABLE IF NOT EXISTS connections (
@@ -108,7 +116,8 @@ CREATE TABLE IF NOT EXISTS connections (
   ts            INTEGER NOT NULL,
   day           TEXT NOT NULL,
   node          TEXT NOT NULL,
-  ip            TEXT,
+  net           TEXT,                  -- address block, as in requests
+  visitor       TEXT,                  -- daily stand-in for the address alone
   port          INTEGER,
   local_port    INTEGER,
   outcome       TEXT,                  -- see door_record::ConnEnd::outcome
@@ -135,15 +144,17 @@ CREATE TABLE IF NOT EXISTS connections (
 
 CREATE INDEX IF NOT EXISTS connections_ts ON connections (ts);
 
--- A visit is a run of requests from one address and one user agent to one site,
--- with no gap longer than 30 minutes.
+-- A visit is a run of requests with one visitor stand-in (one address, user agent and site on
+-- one day) with no gap longer than 30 minutes. A request without a stand-in is a visit of its own.
 CREATE TABLE IF NOT EXISTS visits (
   id                  TEXT PRIMARY KEY,
   site                TEXT,
-  ip                  TEXT,
+  net                 TEXT,
+  visitor             TEXT,
   ua                  TEXT,
   agent_class         TEXT,
   agent_name          TEXT,
+  crawler_verdict     TEXT,              -- impostor when any request was; otherwise real, then unchecked
   started_ts          INTEGER NOT NULL,
   last_ts             INTEGER NOT NULL,
   requests            INTEGER NOT NULL,
@@ -176,7 +187,7 @@ CREATE TABLE IF NOT EXISTS visits (
 
 CREATE INDEX IF NOT EXISTS visits_started ON visits (started_ts);
 CREATE INDEX IF NOT EXISTS visits_site ON visits (site, started_ts);
-CREATE INDEX IF NOT EXISTS visits_key ON visits (ip, site, ua, last_ts);
+CREATE INDEX IF NOT EXISTS visits_key ON visits (visitor, last_ts);
 
 CREATE TABLE IF NOT EXISTS ingested_objects (
   key          TEXT PRIMARY KEY,

@@ -106,7 +106,7 @@ svg.share{display:block;width:100%;height:14px;border-radius:4px;margin-top:6px}
 a.k{color:var(--text)}
 .tag{display:inline-flex;max-width:100%;overflow:hidden;text-overflow:ellipsis;align-items:center;gap:6px;font-size:12.5px;line-height:1.5;padding:1px 9px 1px 7px;border-radius:999px;background:var(--soft);color:var(--text);white-space:nowrap;vertical-align:1px}
 .tag i{width:8px;height:8px;border-radius:50%;flex:none}
-.tag.bad{color:var(--bad)}
+.tag.bad{color:var(--bad)}.tag.good{color:var(--good)}
 .feed{list-style:none;margin:6px 0 0;padding:0}
 .feed li{display:flex;gap:12px;padding:10px 0;border-top:1px solid var(--line);min-width:0}
 .feed li:first-child{border-top:0}
@@ -297,7 +297,11 @@ fn site_menu(frame: &Frame<'_>) -> String {
     let _ = write!(
         h,
         "<a href=\"/?range={r}\"{}>All sites</a>",
-        if frame.site.is_none() { " class=\"on\"" } else { "" }
+        if frame.site.is_none() {
+            " class=\"on\""
+        } else {
+            ""
+        }
     );
     for s in frame.sites {
         let _ = write!(
@@ -392,6 +396,61 @@ pub fn tag(agent_class: Option<&str>, agent_name: Option<&str>) -> String {
         color(agent_class),
         esc(&label)
     )
+}
+
+/// What a crawler verdict says, as a small badge next to the agent's name: whether the request
+/// came from the addresses the crawler's operator publishes. Empty when there is no verdict.
+pub fn crawler_mark(verdict: Option<&str>, operator: Option<&str>) -> String {
+    let list = match operator.filter(|o| !o.is_empty()) {
+        Some(op) => format!("{}’s published addresses", esc(op)),
+        None => "its operator’s published addresses".to_string(),
+    };
+    match verdict {
+        Some("real") => format!(
+            "<span class=\"tag good\" title=\"Checked when the request arrived\"><i class=\"b-good\"></i>from {list}</span>"
+        ),
+        Some("impostor") => format!(
+            "<span class=\"tag bad\" title=\"The name is borrowed\"><i class=\"b-bad\"></i>not from {list}</span>"
+        ),
+        Some("unchecked") => format!(
+            "<span class=\"tag\" title=\"The list had not been fetched yet\"><i class=\"b-machine\"></i>not checked against {list}</span>"
+        ),
+        _ => String::new(),
+    }
+}
+
+/// [`tag`] followed by the [`crawler_mark`], when there is one.
+pub fn agent_tag(
+    agent_class: Option<&str>,
+    agent_name: Option<&str>,
+    verdict: Option<&str>,
+    operator: Option<&str>,
+) -> String {
+    let mark = crawler_mark(verdict, operator);
+    if mark.is_empty() {
+        tag(agent_class, agent_name)
+    } else {
+        format!("{} {mark}", tag(agent_class, agent_name))
+    }
+}
+
+/// A visitor stand-in shortened to its first 8 characters (the whole value on hover), with
+/// what it means.
+pub fn visitor_mark(v: &str) -> String {
+    let short: String = v.chars().take(8).collect();
+    format!(
+        "<span class=\"mono\" title=\"{}\">{}</span><div class=\"small faint\">The same mark means the same \
+         address, browser and site on that day; it changes every day.</div>",
+        esc(v),
+        esc(&short)
+    )
+}
+
+/// The plain-words caveat shown once on a page that counts people over a span of time.
+pub fn people_note() -> String {
+    "<p class=\"small muted\">People are counted per day: someone who comes back on another day \
+     counts again, because nothing that identifies them is kept.</p>"
+        .to_string()
 }
 
 /// Plain words for a device class.
@@ -498,10 +557,7 @@ pub fn card(title: &str, sub: &str, body: &str) -> String {
 }
 
 pub fn card_with(title: &str, sub: &str, body: &str, class: &str) -> String {
-    let mut h = format!(
-        "<section class=\"card {class}\"><h2>{}</h2>",
-        esc(title)
-    );
+    let mut h = format!("<section class=\"card {class}\"><h2>{}</h2>", esc(title));
     if !sub.is_empty() {
         let _ = write!(h, "<p class=\"sub\">{sub}</p>");
     }
@@ -520,13 +576,7 @@ pub fn empty(text: &str) -> String {
 }
 
 /// A number tile. `delta` is (current, previous) for a comparison line.
-pub fn tile(
-    n: i64,
-    label: &str,
-    class: &str,
-    href: Option<&str>,
-    note: Option<String>,
-) -> String {
+pub fn tile(n: i64, label: &str, class: &str, href: Option<&str>, note: Option<String>) -> String {
     let inner = format!(
         "<div class=\"n\">{}</div><div class=\"l\"><i class=\"sw b-{class}\"></i>{}</div>{}",
         int(n),
@@ -587,6 +637,22 @@ mod tests {
         let t = tag(Some("bot"), Some("<img src=x onerror=alert(1)>"));
         assert!(!t.contains("<img"));
         assert!(t.contains("&lt;img"));
+    }
+
+    #[test]
+    fn crawler_marks_name_the_operator() {
+        assert!(
+            crawler_mark(Some("real"), Some("Google"))
+                .contains("from Google’s published addresses")
+        );
+        let fake = crawler_mark(Some("impostor"), Some("<b>Google</b>"));
+        assert!(fake.contains("not from &lt;b&gt;Google&lt;/b&gt;’s published addresses"));
+        assert!(fake.contains("tag bad"));
+        assert_eq!(crawler_mark(None, Some("Google")), "");
+        assert_eq!(
+            agent_tag(Some("bot"), Some("x"), None, None),
+            tag(Some("bot"), Some("x"))
+        );
     }
 
     #[test]
