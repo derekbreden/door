@@ -32,6 +32,15 @@ pub(crate) fn open_db(path: &Path) -> Result<Connection, AnalysisError> {
     let _mode: String = conn.query_row("PRAGMA journal_mode=WAL", [], |r| r.get(0))?;
     conn.pragma_update(None, "synchronous", "NORMAL")?;
     conn.execute_batch(SCHEMA)?;
+    // Rows an earlier build stored before own traffic was left out.
+    conn.execute(
+        "DELETE FROM requests WHERE site IN ('analysis', 'node', 'door')",
+        [],
+    )?;
+    conn.execute(
+        "DELETE FROM visits WHERE site IN ('analysis', 'node', 'door')",
+        [],
+    )?;
     conn.execute(
         "INSERT OR REPLACE INTO meta (k, v) VALUES ('schema_version', '1'), ('geo_attribution', ?1)",
         params![GEO_ATTRIBUTION],
@@ -128,14 +137,19 @@ pub(crate) fn ingest_object(
     Ok(result)
 }
 
-/// The server's own traffic: the owner reading the analysis site, machines checking each
-/// other's health, and certificate authorities validating a name. It stays in the record
-/// files and is left out of the visitor database.
+/// Site names the server gives to requests for itself rather than for one of the sites it
+/// hosts: the analysis site, a machine's own hostname, and certificate validation.
+const OWN_SITES: [&str; 3] = ["analysis", "node", "door"];
+
+/// The server's own traffic: anything addressed to the analysis site or to a machine's own
+/// name (the owner reading the analysis, health checks, and whatever crawls those names),
+/// and certificate authorities validating a name. It stays in the record files and is left
+/// out of the visitor database, which is about the hosted sites.
 fn is_own_traffic(record: &Record) -> bool {
-    record
-        .route
-        .as_ref()
-        .is_some_and(|route| matches!(route.handler.as_str(), "analysis" | "health" | "acme"))
+    record.route.as_ref().is_some_and(|route| {
+        OWN_SITES.contains(&route.site.as_str())
+            || matches!(route.handler.as_str(), "analysis" | "health" | "acme")
+    })
 }
 
 fn clamp(v: u64) -> i64 {
