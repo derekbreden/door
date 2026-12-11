@@ -563,20 +563,31 @@ async fn verify_version(binary: &Path, tag: &str) -> Result<(), UpdateError> {
         tag: tag.to_owned(),
         detail,
     };
-    let child = tokio::process::Command::new(binary)
-        .arg("--version")
-        .stdin(std::process::Stdio::null())
-        .kill_on_drop(true)
-        .output();
-    let output = match tokio::time::timeout(VERSION_TIMEOUT, child).await {
-        Err(_) => {
-            return Err(fail(format!(
-                "no answer within {}s",
-                VERSION_TIMEOUT.as_secs()
-            )));
+    // Linux refuses to run a file that any process still holds open for writing. This
+    // function's caller has closed its handle, but a process forked at the wrong moment
+    // elsewhere in the program inherits one until it execs, so that refusal is retried.
+    const TEXT_FILE_BUSY: i32 = 26;
+    let mut attempts = 0;
+    let output = loop {
+        let child = tokio::process::Command::new(binary)
+            .arg("--version")
+            .stdin(std::process::Stdio::null())
+            .kill_on_drop(true)
+            .output();
+        match tokio::time::timeout(VERSION_TIMEOUT, child).await {
+            Err(_) => {
+                return Err(fail(format!(
+                    "no answer within {}s",
+                    VERSION_TIMEOUT.as_secs()
+                )));
+            }
+            Ok(Err(error)) if error.raw_os_error() == Some(TEXT_FILE_BUSY) && attempts < 40 => {
+                attempts += 1;
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            Ok(Err(error)) => return Err(fail(format!("could not run: {error}"))),
+            Ok(Ok(output)) => break output,
         }
-        Ok(Err(error)) => return Err(fail(format!("could not run: {error}"))),
-        Ok(Ok(output)) => output,
     };
     let stdout = String::from_utf8_lossy(&output.stdout);
     if !output.status.success() {

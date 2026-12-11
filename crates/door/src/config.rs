@@ -283,10 +283,10 @@ impl Config {
                 }
             }
         }
-        if let Some(analysis) = &self.analysis {
-            if !seen.insert(analysis.host.clone()) {
-                bail!("the analysis host {:?} is also a site host", analysis.host);
-            }
+        if let Some(analysis) = &self.analysis
+            && !seen.insert(analysis.host.clone())
+        {
+            bail!("the analysis host {:?} is also a site host", analysis.host);
         }
         Ok(())
     }

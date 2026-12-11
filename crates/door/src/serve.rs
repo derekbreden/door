@@ -325,14 +325,12 @@ async fn route(
         .uri()
         .path()
         .strip_prefix("/.well-known/acme-challenge/")
-    {
-        if let Some(body) = app
+        && let Some(body) = app
             .acme
             .as_ref()
             .and_then(|acme| acme.http01_response(token))
-        {
-            return (named("door", "acme", None), text(StatusCode::OK, body));
-        }
+    {
+        return (named("door", "acme", None), text(StatusCode::OK, body));
     }
 
     let Some(entry) = app.sites.get(host) else {
