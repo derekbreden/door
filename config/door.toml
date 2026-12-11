@@ -1,0 +1,55 @@
+# What every machine runs. A machine's own name comes from DOOR_NODE in its environment,
+# and secrets (DOOR_SECRET, DOOR_R2_TOKEN, DOOR_BOOTSTRAP_CODE) from /etc/door/secrets.env.
+
+data_dir = "/var/lib/door"
+
+# Each machine answers for <name>.derekbreden.com with its own health at /-/health.
+nodes_domain = "derekbreden.com"
+
+[store]
+kind = "r2"
+account_id = "e74c6ab34db572feede34d4b76bc3256"
+bucket = "door-records"
+
+[analysis]
+host = "derekbreden.com"
+
+[update]
+# ash takes each new build first; the others follow once it has run healthily for ten minutes.
+first = "ash"
+healthy_minutes = 10
+
+[[site]]
+name = "calipers"
+hosts = ["calipers.derekbreden.com"]
+source = { repo = "derekbreden/calipers" }
+
+[[site]]
+name = "nobody-home"
+hosts = ["nobody-home.derekbreden.com"]
+source = { repo = "derekbreden/nobody-home", dir = "docs" }
+
+[[site]]
+name = "repo-replay"
+hosts = ["repo-replay.derekbreden.com"]
+source = { repo = "derekbreden/repo-replay", dir = "docs" }
+
+[[site]]
+name = "shuffler"
+hosts = ["shuffler.derekbreden.com"]
+source = { repo = "derekbreden/shuffler", dir = "web" }
+
+[[site]]
+name = "good-and-evil-concepts"
+hosts = ["good-and-evil-concepts.derekbreden.com"]
+source = { repo = "derekbreden/good-and-evil-concepts" }
+
+[[site]]
+name = "mithril-myth"
+hosts = ["mithril-myth.derekbreden.com"]
+source = { repo = "derekbreden/mithril-myth", ref = "gh-pages" }
+
+[[site]]
+name = "htmelf"
+hosts = ["htmelf.derekbreden.com"]
+source = { repo = "derekbreden/htmelf", ref = "gh-pages" }

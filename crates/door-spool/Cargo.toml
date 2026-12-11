@@ -1,0 +1,24 @@
+[package]
+name = "door-spool"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+door-record.workspace = true
+object_store.workspace = true
+tokio.workspace = true
+zstd.workspace = true
+time.workspace = true
+uuid.workspace = true
+bytes.workspace = true
+futures-util.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
+tempfile.workspace = true
+door-store.workspace = true
+async-trait = "0.1.89"

@@ -1,0 +1,28 @@
+[package]
+name = "door-sites"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+tokio = { workspace = true }
+tokio-util = { workspace = true }
+http = { workspace = true }
+http-body = { workspace = true }
+http-body-util = { workspace = true }
+bytes = { workspace = true }
+futures-util = { workspace = true }
+reqwest = { workspace = true }
+sha2 = { workspace = true }
+hex = { workspace = true }
+tracing = { workspace = true }
+thiserror = { workspace = true }
+brotli = "8"
+flate2 = "1"
+tar = "0.4"
+httpdate = "1"
+percent-encoding = "2"
+
+[dev-dependencies]
+tempfile = { workspace = true }

@@ -1,0 +1,33 @@
+[package]
+name = "door-auth"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+axum = { workspace = true }
+tokio = { workspace = true }
+object_store = { version = "0.14", default-features = false }
+serde = { workspace = true }
+serde_json = { workspace = true }
+base64 = { workspace = true }
+sha2 = { workspace = true }
+hmac = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+hex = { workspace = true }
+futures-util = { workspace = true }
+webauthn-rs = { version = "0.6.3", features = ["danger-allow-state-serialisation", "conditional-ui"] }
+chacha20poly1305 = "0.11"
+subtle = "2.6"
+getrandom = "0.4"
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
+
+[dev-dependencies]
+tokio = { workspace = true }
+tower = { workspace = true }
+http-body-util = { workspace = true }
+url = "2"
+webauthn-authenticator-rs = { version = "0.6.3", features = ["softpasskey"] }
+tracing-subscriber = { workspace = true }

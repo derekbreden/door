@@ -1,0 +1,52 @@
+[Unit]
+Description=door web server
+Documentation=https://github.com/derekbreden/door
+Wants=network-online.target
+After=network-online.target
+# Never give up restarting: a machine that stops trying serves nobody.
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+User=door
+Group=door
+ExecStart=/opt/door/current/door serve --config /etc/door/door.toml
+# Read by systemd itself before the service starts, so the file can stay root-only.
+EnvironmentFile=/etc/door/secrets.env
+Restart=always
+RestartSec=1
+# The server finishes in-flight requests and ships its records on SIGTERM.
+KillSignal=SIGTERM
+KillMode=mixed
+TimeoutStopSec=30
+LimitNOFILE=1048576
+
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=true
+
+StateDirectory=door
+StateDirectoryMode=0750
+ProtectSystem=strict
+ReadWritePaths=/var/lib/door
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+SystemCallArchitectures=native
+UMask=0027
+# The cloud metadata service hands out the user data, which holds the secrets.
+IPAddressDeny=169.254.169.254/32
+
+[Install]
+WantedBy=multi-user.target

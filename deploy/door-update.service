@@ -1,0 +1,41 @@
+[Unit]
+Description=door: install the latest release, then restart door
+Documentation=https://github.com/derekbreden/door
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+# Exit 0: up to date or waiting for the first machine. Exit 10: a new build is installed.
+# Anything else: failed, and the current build is untouched.
+ExecStart=/opt/door/current/door self-update --config /etc/door/door.toml
+SuccessExitStatus=10
+# "+" runs this one command outside the sandbox below: restarting a unit needs full root.
+# systemd sets EXIT_STATUS for ExecStopPost; "$$" passes a literal "$" to the shell.
+ExecStopPost=+/bin/sh -c 'if [ "$$EXIT_STATUS" = 10 ]; then exec /usr/bin/systemctl restart door.service; fi'
+TimeoutStartSec=15min
+
+# Root is needed only to write /opt/door, which root owns. No capabilities beyond that.
+User=root
+CapabilityBoundingSet=
+NoNewPrivileges=true
+StateDirectory=door-update
+StateDirectoryMode=0700
+ProtectSystem=strict
+ReadWritePaths=/opt/door
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+SystemCallArchitectures=native
+UMask=0022

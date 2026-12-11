@@ -1,0 +1,72 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/derekbreden/door"
+
+[workspace.dependencies]
+door-record = { path = "crates/door-record" }
+door-wire = { path = "crates/door-wire" }
+door-net = { path = "crates/door-net" }
+door-sites = { path = "crates/door-sites" }
+door-store = { path = "crates/door-store" }
+door-spool = { path = "crates/door-spool" }
+door-analysis = { path = "crates/door-analysis" }
+door-ui = { path = "crates/door-ui" }
+door-auth = { path = "crates/door-auth" }
+door-acme = { path = "crates/door-acme" }
+door-update = { path = "crates/door-update" }
+
+tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "net", "io-util", "time", "signal", "sync", "fs", "process"] }
+tokio-util = { version = "0.7", features = ["io"] }
+hyper = { version = "1.13", features = ["http1", "http2", "server", "client"] }
+hyper-util = { version = "0.1.22", features = ["tokio", "server", "server-auto", "server-graceful", "client", "client-legacy", "http1", "http2", "service"] }
+http = "1"
+http-body = "1"
+http-body-util = "0.1.5"
+bytes = "1.12"
+futures-util = "0.3.34"
+axum = { version = "0.8.9", default-features = false, features = ["http1", "http2", "json", "query", "form", "tokio", "macros"] }
+tower = { version = "0.5.3", features = ["util"] }
+rustls = { version = "0.23.48", default-features = false, features = ["aws_lc_rs", "ring", "std", "logging", "tls12"] }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs", "ring", "tls12", "logging"] }
+rcgen = "0.14"
+ring = "0.17"
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "stream", "gzip"] }
+object_store = { version = "0.14", features = ["aws"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
+zstd = "0.14"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "1.2"
+base64 = "0.23"
+sha2 = "0.11"
+hmac = "0.13"
+hex = "0.4"
+uuid = { version = "1.29", features = ["v7"] }
+time = { version = "0.3.55", features = ["formatting", "parsing", "macros", "serde"] }
+libc = "0.2.191"
+socket2 = { version = "0.6.5", features = ["all"] }
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+clap = { version = "4.6", features = ["derive", "env"] }
+anyhow = "1"
+thiserror = "2"
+tempfile = "3"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 16
+debug = "line-tables-only"
+strip = "none"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 1

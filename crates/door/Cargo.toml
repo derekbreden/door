@@ -1,0 +1,40 @@
+[package]
+name = "door"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+door-record.workspace = true
+door-wire.workspace = true
+door-net.workspace = true
+door-sites.workspace = true
+door-store.workspace = true
+door-spool.workspace = true
+door-analysis.workspace = true
+door-ui.workspace = true
+door-auth.workspace = true
+door-acme.workspace = true
+door-update.workspace = true
+tokio.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+http.workspace = true
+http-body.workspace = true
+http-body-util.workspace = true
+bytes.workspace = true
+axum.workspace = true
+tower.workspace = true
+rustls.workspace = true
+tokio-rustls.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+hex.workspace = true
+ring.workspace = true
+uuid.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+clap.workspace = true
+anyhow.workspace = true

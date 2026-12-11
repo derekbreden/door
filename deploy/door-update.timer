@@ -1,0 +1,12 @@
+[Unit]
+Description=door: look for a new release every 2 minutes
+Documentation=https://github.com/derekbreden/door
+
+[Timer]
+OnBootSec=1min
+OnUnitInactiveSec=2min
+RandomizedDelaySec=30s
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

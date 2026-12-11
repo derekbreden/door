@@ -1,0 +1,100 @@
+#cloud-config
+# First-boot setup for a door machine on Ubuntu 24.04. Filled in by ops/render-cloud-init.py;
+# every double-braced NAME below is a placeholder. This template holds no secrets.
+
+hostname: "{{HOSTNAME}}"
+preserve_hostname: false
+
+package_update: true
+package_upgrade: true
+packages:
+  - ca-certificates
+  - curl
+  - git
+  - unattended-upgrades
+
+users:
+  - default
+  - name: door
+    system: true
+    no_create_home: true
+    homedir: /var/lib/door
+    shell: /usr/sbin/nologin
+    lock_passwd: true
+
+write_files:
+  - path: /etc/systemd/system/door.service
+    owner: root:root
+    permissions: "0644"
+    content: |
+      {{DOOR_SERVICE}}
+
+  - path: /etc/systemd/system/door-update.service
+    owner: root:root
+    permissions: "0644"
+    content: |
+      {{DOOR_UPDATE_SERVICE}}
+
+  - path: /etc/systemd/system/door-update.timer
+    owner: root:root
+    permissions: "0644"
+    content: |
+      {{DOOR_UPDATE_TIMER}}
+
+  - path: /usr/local/sbin/door-bootstrap
+    owner: root:root
+    permissions: "0755"
+    content: |
+      {{DOOR_BOOTSTRAP}}
+
+  - path: /etc/sysctl.d/60-door.conf
+    owner: root:root
+    permissions: "0644"
+    content: |
+      # Room for bursts of new connections, and TCP Fast Open for clients and servers.
+      net.core.somaxconn = 65535
+      net.ipv4.tcp_max_syn_backlog = 65535
+      net.core.netdev_max_backlog = 16384
+      net.ipv4.tcp_fastopen = 3
+
+  - path: /etc/apt/apt.conf.d/20auto-upgrades
+    owner: root:root
+    permissions: "0644"
+    content: |
+      APT::Periodic::Update-Package-Lists "1";
+      APT::Periodic::Unattended-Upgrade "1";
+
+  - path: /etc/apt/apt.conf.d/52door-unattended-upgrades
+    owner: root:root
+    permissions: "0644"
+    content: |
+      // Security updates only (Ubuntu's default origins), rebooting when one needs it.
+      // Each machine reboots at a different hour so they are never down together.
+      Unattended-Upgrade::Automatic-Reboot "true";
+      Unattended-Upgrade::Automatic-Reboot-WithUsers "true";
+      Unattended-Upgrade::Automatic-Reboot-Time "{{REBOOT_TIME}}";
+
+  # Deferred to the final stage: the door group does not exist when write_files first runs.
+  - path: /etc/door/door.toml
+    owner: root:door
+    permissions: "0640"
+    defer: true
+    content: |
+      {{DOOR_TOML}}
+
+  # Read by systemd (as root) for EnvironmentFile=; the service itself never opens it.
+  - path: /etc/door/secrets.env
+    owner: root:door
+    permissions: "0600"
+    defer: true
+    content: |
+      {{SECRETS_ENV}}
+
+runcmd:
+  - [sysctl, --system]
+  - [install, -d, -o, root, -g, root, -m, "0755", /opt/door, /opt/door/releases]
+  - [install, -d, -o, root, -g, door, -m, "0750", /etc/door]
+  - [install, -d, -o, door, -g, door, -m, "0750", /var/lib/door]
+  - [/usr/local/sbin/door-bootstrap, "{{REPO}}", "{{ASSET}}", /opt/door]
+  - [systemctl, daemon-reload]
+  - [systemctl, enable, --now, door.service, door-update.timer]

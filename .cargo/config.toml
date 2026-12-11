@@ -1,0 +1,3 @@
+# The development Mac has 8 GB of memory; four compiler jobs keep it out of swap.
+[build]
+jobs = 4
