@@ -39,7 +39,7 @@ button.secondary{background:transparent;color:var(--accent);border:1px solid var
 button.danger{background:transparent;color:var(--bad);border:1px solid var(--line);padding:8px 12px;width:auto;font-size:.9rem}
 button:disabled{opacity:.55;cursor:default}
 label{display:block;font-weight:600;margin:0 0 6px}
-input[type=text]{width:100%;font:inherit;padding:12px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--fg);margin:0 0 16px}
+input[type=text],input[type=password]{width:100%;font:inherit;padding:12px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--fg);margin:0 0 16px}
 #msg{min-height:1.5em;margin:16px 0 0}
 #msg.bad{color:var(--bad)}
 #msg.good{color:var(--good)}
@@ -143,7 +143,13 @@ btn.addEventListener("click",function(){
 "#;
 
 /// Builds a full HTML response with the security headers and a fresh nonce.
-pub(crate) fn page(status: StatusCode, title: &str, main_attrs: &str, body: &str, script: bool) -> Response {
+pub(crate) fn page(
+    status: StatusCode,
+    title: &str,
+    main_attrs: &str,
+    body: &str,
+    script: bool,
+) -> Response {
     let nonce = random_bytes::<18>().map(|b| b64(&b)).unwrap_or_default();
     let script_tag = if script && !nonce.is_empty() {
         format!("<script nonce=\"{nonce}\">{SCRIPT}</script>")
@@ -344,7 +350,10 @@ mod tests {
 
     #[test]
     fn escapes() {
-        assert_eq!(esc("<a href=\"x\">'&'</a>"), "&lt;a href=&quot;x&quot;&gt;&#39;&amp;&#39;&lt;/a&gt;");
+        assert_eq!(
+            esc("<a href=\"x\">'&'</a>"),
+            "&lt;a href=&quot;x&quot;&gt;&#39;&amp;&#39;&lt;/a&gt;"
+        );
     }
 
     #[test]

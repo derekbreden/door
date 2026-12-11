@@ -153,15 +153,17 @@ async fn routing_like_github_pages() {
 }
 
 #[tokio::test]
-async fn plain_404_without_a_404_page() {
+async fn built_in_404_page_without_a_404_page() {
     let (_d, site) = site_with(StaticOptions {
         not_found_file: "missing.html".into(),
         ..Default::default()
     });
     let resp = get(&site, "/nope", &[]).await;
     assert_eq!(resp.status(), StatusCode::NOT_FOUND);
-    assert_eq!(h(&resp, "content-type"), Some("text/plain; charset=utf-8"));
-    assert_eq!(body(resp).await, b"404 Not Found\n");
+    assert_eq!(h(&resp, "content-type"), Some("text/html; charset=utf-8"));
+    let page = String::from_utf8(body(resp).await.to_vec()).unwrap();
+    assert!(page.contains("Page not found"));
+    assert!(page.contains("href=\"/\""));
 }
 
 #[tokio::test]

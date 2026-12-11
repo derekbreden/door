@@ -35,10 +35,11 @@ async fn auth_with(store: Arc<dyn ObjectStore>, secret: [u8; 32]) -> Arc<Auth> {
 }
 
 fn app(auth: &Arc<Auth>) -> Router {
-    auth.protect(Router::new().route("/", get(|| async { "hello" })).route(
-        "/api/data",
-        get(|| async { "secret data" }),
-    ))
+    auth.protect(
+        Router::new()
+            .route("/", get(|| async { "hello" }))
+            .route("/api/data", get(|| async { "secret data" })),
+    )
 }
 
 struct Resp {
@@ -107,7 +108,11 @@ fn origin() -> url::Url {
 }
 
 /// Runs enrolment with the soft authenticator; returns the session cookie.
-async fn enrol(app: &Router, soft: &mut SoftPasskey, grant: serde_json::Value) -> Result<String, Resp> {
+async fn enrol(
+    app: &Router,
+    soft: &mut SoftPasskey,
+    grant: serde_json::Value,
+) -> Result<String, Resp> {
     let mut body = grant;
     body["label"] = "Test device".into();
     let start = send(app, post_json("/-/auth/enrol/start", None, &body)).await;
@@ -124,7 +129,9 @@ async fn enrol(app: &Router, soft: &mut SoftPasskey, grant: serde_json::Value) -
     options["publicKey"]["authenticatorSelection"]["requireResidentKey"] = false.into();
     options["publicKey"]["authenticatorSelection"]["residentKey"] = "discouraged".into();
     let ccr = serde_json::from_value(options).expect("ccr");
-    let cred = soft.do_registration(origin(), ccr).expect("soft registration");
+    let cred = soft
+        .do_registration(origin(), ccr)
+        .expect("soft registration");
     let finish = send(
         app,
         post_json(
@@ -142,23 +149,40 @@ async fn enrol(app: &Router, soft: &mut SoftPasskey, grant: serde_json::Value) -
 
 /// Runs sign-in with the soft authenticator. Returns the finish response and the request that
 /// produced it, so it can be replayed.
-async fn sign_in(app: &Router, soft: &mut SoftPasskey, cred_ids: &[String]) -> (Resp, Request<Body>, String, serde_json::Value) {
-    let start = send(app, post_json("/-/auth/signin/start", None, &serde_json::json!({}))).await;
+async fn sign_in(
+    app: &Router,
+    soft: &mut SoftPasskey,
+    cred_ids: &[String],
+) -> (Resp, Request<Body>, String, serde_json::Value) {
+    let start = send(
+        app,
+        post_json("/-/auth/signin/start", None, &serde_json::json!({})),
+    )
+    .await;
     assert_eq!(start.status, StatusCode::OK, "{}", start.body);
     let ceremony = start.cookie("door_ceremony").expect("ceremony cookie");
     let mut options = start.json();
     assert!(options.get("mediation").is_none());
     assert_eq!(options["publicKey"]["userVerification"], "required");
-    assert_eq!(options["publicKey"]["allowCredentials"], serde_json::json!([]));
+    assert_eq!(
+        options["publicKey"]["allowCredentials"],
+        serde_json::json!([])
+    );
     // A real authenticator discovers its own credential; the soft one must be told.
     options["publicKey"]["allowCredentials"] = cred_ids
         .iter()
         .map(|id| serde_json::json!({ "type": "public-key", "id": id }))
         .collect();
     let rcr = serde_json::from_value(options).expect("rcr");
-    let cred = soft.do_authentication(origin(), rcr).expect("soft authentication");
+    let cred = soft
+        .do_authentication(origin(), rcr)
+        .expect("soft authentication");
     let body = serde_json::json!({ "credential": cred, "next": "/api/data" });
-    let resp = send(app, post_json("/-/auth/signin/finish", Some(&ceremony), &body)).await;
+    let resp = send(
+        app,
+        post_json("/-/auth/signin/finish", Some(&ceremony), &body),
+    )
+    .await;
     let replay = post_json("/-/auth/signin/finish", Some(&ceremony), &body);
     (resp, replay, ceremony, body)
 }
@@ -218,7 +242,9 @@ async fn protect_redirects_pages_and_refuses_api_without_a_session() {
     assert_eq!(r.headers[header::CACHE_CONTROL], "no-store");
     assert_eq!(r.headers[header::REFERRER_POLICY], "no-referrer");
     assert_eq!(r.headers[header::X_FRAME_OPTIONS], "DENY");
-    let csp = r.headers[header::CONTENT_SECURITY_POLICY].to_str().expect("csp");
+    let csp = r.headers[header::CONTENT_SECURITY_POLICY]
+        .to_str()
+        .expect("csp");
     assert!(csp.contains("default-src 'none'"));
     let nonce = csp
         .split("'nonce-")
@@ -259,19 +285,32 @@ async fn bootstrap_rules() {
     // Wrong or missing code: no ceremony.
     let r = send(
         &app,
-        post_json("/-/auth/enrol/start", None, &serde_json::json!({ "label": "x" })),
+        post_json(
+            "/-/auth/enrol/start",
+            None,
+            &serde_json::json!({ "label": "x" }),
+        ),
     )
     .await;
     assert_eq!(r.status, StatusCode::FORBIDDEN);
     let r = send(
         &app,
-        post_json("/-/auth/enrol/start", None, &serde_json::json!({ "code": "nope" })),
+        post_json(
+            "/-/auth/enrol/start",
+            None,
+            &serde_json::json!({ "code": "nope" }),
+        ),
     )
     .await;
     assert_eq!(r.status, StatusCode::FORBIDDEN);
     assert!(r.cookie("door_ceremony").is_none());
     assert!(!auth.bootstrap_allowed("").await.expect("check"));
-    assert!(!auth.bootstrap_allowed(&CODE[..CODE.len() - 1]).await.expect("check"));
+    assert!(
+        !auth
+            .bootstrap_allowed(&CODE[..CODE.len() - 1])
+            .await
+            .expect("check")
+    );
 
     // Right code with no passkey: accepted.
     assert!(auth.bootstrap_allowed(CODE).await.expect("check"));
@@ -280,7 +319,11 @@ async fn bootstrap_rules() {
     let mut soft = SoftPasskey::new(true);
     let start_a = send(
         &app,
-        post_json("/-/auth/enrol/start", None, &serde_json::json!({ "code": CODE })),
+        post_json(
+            "/-/auth/enrol/start",
+            None,
+            &serde_json::json!({ "code": CODE }),
+        ),
     )
     .await;
     assert_eq!(start_a.status, StatusCode::OK);
@@ -294,9 +337,13 @@ async fn bootstrap_rules() {
     assert!(!auth.bootstrap_allowed(CODE).await.expect("check"));
     let r = send(&app, get_html("/-/auth/enrol", None)).await;
     assert!(r.body.contains("data-first=\"0\""));
-    let err = enrol(&app, &mut SoftPasskey::new(true), serde_json::json!({ "code": CODE }))
-        .await
-        .expect_err("code must stop working");
+    let err = enrol(
+        &app,
+        &mut SoftPasskey::new(true),
+        serde_json::json!({ "code": CODE }),
+    )
+    .await
+    .expect_err("code must stop working");
     assert_eq!(err.status, StatusCode::FORBIDDEN);
     let mut options = start_a.json();
     options["publicKey"]["authenticatorSelection"]["requireResidentKey"] = false.into();
@@ -371,7 +418,11 @@ async fn register_then_sign_in_with_a_software_passkey() {
     }
 
     // Sign in: start on A, finish on B.
-    let start = send(&app_a, post_json("/-/auth/signin/start", None, &serde_json::json!({}))).await;
+    let start = send(
+        &app_a,
+        post_json("/-/auth/signin/start", None, &serde_json::json!({})),
+    )
+    .await;
     let ceremony = start.cookie("door_ceremony").expect("cookie");
     let mut options = start.json();
     options["publicKey"]["allowCredentials"] =
@@ -399,7 +450,13 @@ async fn register_then_sign_in_with_a_software_passkey() {
         .find(|v| v.starts_with("door_session="))
         .expect("set-cookie")
         .to_string();
-    for attr in ["Path=/", "HttpOnly", "SameSite=Lax", "Secure", "Max-Age=2592000"] {
+    for attr in [
+        "Path=/",
+        "HttpOnly",
+        "SameSite=Lax",
+        "Secure",
+        "Max-Age=2592000",
+    ] {
         assert!(set.contains(attr), "{set}");
     }
     let r = send(&app_a, get_html("/api/data", Some(&session2))).await;
@@ -417,7 +474,11 @@ async fn register_then_sign_in_with_a_software_passkey() {
     assert!(file.passkeys[0].last_used.is_some());
 
     // A tampered assertion is refused.
-    let start = send(&app_a, post_json("/-/auth/signin/start", None, &serde_json::json!({}))).await;
+    let start = send(
+        &app_a,
+        post_json("/-/auth/signin/start", None, &serde_json::json!({})),
+    )
+    .await;
     let ceremony = start.cookie("door_ceremony").expect("cookie");
     let mut options = start.json();
     options["publicKey"]["allowCredentials"] =
@@ -435,7 +496,11 @@ async fn register_then_sign_in_with_a_software_passkey() {
         None => format!("A{}", &sig[1..]),
     };
     body["credential"]["response"]["signature"] = flipped.into();
-    let r = send(&app_a, post_json("/-/auth/signin/finish", Some(&ceremony), &body)).await;
+    let r = send(
+        &app_a,
+        post_json("/-/auth/signin/finish", Some(&ceremony), &body),
+    )
+    .await;
     assert_eq!(r.status, StatusCode::UNAUTHORIZED);
     assert!(r.cookie("door_session").is_none());
 
@@ -444,10 +509,14 @@ async fn register_then_sign_in_with_a_software_passkey() {
     let other_store: Arc<dyn ObjectStore> = Arc::new(InMemory::new());
     let other = auth_with(other_store, [3; 32]).await;
     let other_app = app(&other);
-    enrol(&other_app, &mut stranger, serde_json::json!({ "code": CODE }))
-        .await
-        .map_err(|r| r.body)
-        .expect("enrol elsewhere");
+    enrol(
+        &other_app,
+        &mut stranger,
+        serde_json::json!({ "code": CODE }),
+    )
+    .await
+    .map_err(|r| r.body)
+    .expect("enrol elsewhere");
     let stranger_ids = stored_ids(&other).await;
     let (r, _, _, _) = sign_in(&app_a, &mut stranger, &stranger_ids).await;
     assert_eq!(r.status, StatusCode::UNAUTHORIZED);
@@ -495,12 +564,21 @@ async fn devices_link_adds_a_second_passkey_once() {
         .map_err(|r| r.body)
         .expect("second passkey");
     assert_eq!(stored_ids(&auth).await.len(), 2);
-    assert_eq!(send(&app, get_html("/", Some(&laptop_session))).await.status, StatusCode::OK);
+    assert_eq!(
+        send(&app, get_html("/", Some(&laptop_session)))
+            .await
+            .status,
+        StatusCode::OK
+    );
 
     // The ticket is spent.
-    let err = enrol(&app, &mut SoftPasskey::new(true), serde_json::json!({ "ticket": ticket }))
-        .await
-        .expect_err("ticket reused");
+    let err = enrol(
+        &app,
+        &mut SoftPasskey::new(true),
+        serde_json::json!({ "ticket": ticket }),
+    )
+    .await
+    .expect_err("ticket reused");
     assert_eq!(err.status, StatusCode::FORBIDDEN);
 
     // Removing the laptop's passkey ends the laptop's session.
@@ -512,22 +590,42 @@ async fn devices_link_adds_a_second_passkey_once() {
         .expect("laptop id");
     let r = send(
         &app,
-        post_form("/-/auth/devices/remove", &session, &format!("id={laptop_id}")),
+        post_form(
+            "/-/auth/devices/remove",
+            &session,
+            &format!("id={laptop_id}"),
+        ),
     )
     .await;
     assert_eq!(r.status, StatusCode::SEE_OTHER);
     assert_eq!(stored_ids(&auth).await.len(), 1);
-    assert_eq!(send(&app, get_html("/", Some(&laptop_session))).await.status, StatusCode::SEE_OTHER);
-    assert_eq!(send(&app, get_html("/", Some(&session))).await.status, StatusCode::OK);
+    assert_eq!(
+        send(&app, get_html("/", Some(&laptop_session)))
+            .await
+            .status,
+        StatusCode::SEE_OTHER
+    );
+    assert_eq!(
+        send(&app, get_html("/", Some(&session))).await.status,
+        StatusCode::OK
+    );
 
     // The last passkey stays.
     let only = stored_ids_first(&auth).await;
-    send(&app, post_form("/-/auth/devices/remove", &session, &format!("id={only}"))).await;
+    send(
+        &app,
+        post_form("/-/auth/devices/remove", &session, &format!("id={only}")),
+    )
+    .await;
     assert_eq!(stored_ids(&auth).await.len(), 1);
 }
 
 async fn stored_ids_first(auth: &Auth) -> String {
-    stored_ids(auth).await.into_iter().next().expect("one passkey")
+    stored_ids(auth)
+        .await
+        .into_iter()
+        .next()
+        .expect("one passkey")
 }
 
 #[tokio::test]
@@ -549,20 +647,37 @@ async fn sign_out_and_sign_out_everywhere() {
     assert_eq!(r.status, StatusCode::SEE_OTHER);
     let cleared = r.cookie("door_session").expect("cleared");
     assert_eq!(cleared, "door_session=");
-    assert_eq!(send(&app_a, get_html("/", Some(&first))).await.status, StatusCode::SEE_OTHER);
-    assert_eq!(send(&app_a, get_html("/", Some(&second))).await.status, StatusCode::OK);
+    assert_eq!(
+        send(&app_a, get_html("/", Some(&first))).await.status,
+        StatusCode::SEE_OTHER
+    );
+    assert_eq!(
+        send(&app_a, get_html("/", Some(&second))).await.status,
+        StatusCode::OK
+    );
 
     // A machine that started after the sign-out sees the revocation too.
     let machine_b = auth_with(store.clone(), [5; 32]).await;
     let app_b = app(&machine_b);
-    assert_eq!(send(&app_b, get_html("/", Some(&first))).await.status, StatusCode::SEE_OTHER);
+    assert_eq!(
+        send(&app_b, get_html("/", Some(&first))).await.status,
+        StatusCode::SEE_OTHER
+    );
 
     // Everywhere: all sessions signed in until now stop working.
     let r = send(&app_a, post_form("/-/auth/signout-everywhere", &second, "")).await;
     assert_eq!(r.status, StatusCode::SEE_OTHER);
-    assert_eq!(send(&app_a, get_html("/", Some(&second))).await.status, StatusCode::SEE_OTHER);
+    assert_eq!(
+        send(&app_a, get_html("/", Some(&second))).await.status,
+        StatusCode::SEE_OTHER
+    );
     let machine_c = auth_with(store, [5; 32]).await;
-    assert_eq!(send(&app(&machine_c), get_html("/", Some(&second))).await.status, StatusCode::SEE_OTHER);
+    assert_eq!(
+        send(&app(&machine_c), get_html("/", Some(&second)))
+            .await
+            .status,
+        StatusCode::SEE_OTHER
+    );
 }
 
 #[tokio::test]
@@ -591,7 +706,10 @@ async fn sessions_expire_renew_and_resist_tampering() {
         exp: t + 28 * 86_400,
         ..claims.clone()
     };
-    let old_cookie = format!("door_session={}", auth.keys.sign_session(&old).expect("sign"));
+    let old_cookie = format!(
+        "door_session={}",
+        auth.keys.sign_session(&old).expect("sign")
+    );
     let r = send(&app, get_html("/", Some(&old_cookie))).await;
     assert_eq!(r.status, StatusCode::OK);
     let renewed = r.cookie("door_session").expect("renewed");
@@ -609,8 +727,16 @@ async fn sessions_expire_renew_and_resist_tampering() {
         exp: t - 86_400,
         ..claims.clone()
     };
-    let expired_cookie = format!("door_session={}", auth.keys.sign_session(&expired).expect("sign"));
-    assert_eq!(send(&app, get_html("/", Some(&expired_cookie))).await.status, StatusCode::SEE_OTHER);
+    let expired_cookie = format!(
+        "door_session={}",
+        auth.keys.sign_session(&expired).expect("sign")
+    );
+    assert_eq!(
+        send(&app, get_html("/", Some(&expired_cookie)))
+            .await
+            .status,
+        StatusCode::SEE_OTHER
+    );
 
     // Tampered: change the payload, keep the tag.
     let (_, tag) = value.split_once('.').expect("dot");
@@ -620,27 +746,46 @@ async fn sessions_expire_renew_and_resist_tampering() {
     };
     let forged_payload = crate::crypto::b64(&serde_json::to_vec(&forged).expect("json"));
     let forged_cookie = format!("door_session={forged_payload}.{tag}");
-    assert_eq!(send(&app, get_html("/", Some(&forged_cookie))).await.status, StatusCode::SEE_OTHER);
+    assert_eq!(
+        send(&app, get_html("/", Some(&forged_cookie))).await.status,
+        StatusCode::SEE_OTHER
+    );
 
     // Signed with another machine's different secret: refused.
     let stranger = auth_with(Arc::new(InMemory::new()), [9; 32]).await;
-    let foreign = format!("door_session={}", stranger.keys.sign_session(&claims).expect("sign"));
-    assert_eq!(send(&app, get_html("/", Some(&foreign))).await.status, StatusCode::SEE_OTHER);
+    let foreign = format!(
+        "door_session={}",
+        stranger.keys.sign_session(&claims).expect("sign")
+    );
+    assert_eq!(
+        send(&app, get_html("/", Some(&foreign))).await.status,
+        StatusCode::SEE_OTHER
+    );
 
     // A valid cookie for a credential that is not registered: refused.
     let ghost = SessionClaims {
         cred: "Z2hvc3Q".into(),
         ..claims
     };
-    let ghost_cookie = format!("door_session={}", auth.keys.sign_session(&ghost).expect("sign"));
-    assert_eq!(send(&app, get_html("/", Some(&ghost_cookie))).await.status, StatusCode::SEE_OTHER);
+    let ghost_cookie = format!(
+        "door_session={}",
+        auth.keys.sign_session(&ghost).expect("sign")
+    );
+    assert_eq!(
+        send(&app, get_html("/", Some(&ghost_cookie))).await.status,
+        StatusCode::SEE_OTHER
+    );
 }
 
 #[tokio::test]
 async fn ceremony_cookie_tamper_and_expiry() {
     let auth = auth_with(Arc::new(InMemory::new()), [7; 32]).await;
     let app = app(&auth);
-    let start = send(&app, post_json("/-/auth/signin/start", None, &serde_json::json!({}))).await;
+    let start = send(
+        &app,
+        post_json("/-/auth/signin/start", None, &serde_json::json!({})),
+    )
+    .await;
     let cookie = start.cookie("door_ceremony").expect("cookie");
     let set = start
         .headers
@@ -650,7 +795,13 @@ async fn ceremony_cookie_tamper_and_expiry() {
         .find(|v| v.starts_with("door_ceremony="))
         .expect("set-cookie")
         .to_string();
-    for attr in ["Path=/-/auth/", "Max-Age=300", "HttpOnly", "SameSite=Strict", "Secure"] {
+    for attr in [
+        "Path=/-/auth/",
+        "Max-Age=300",
+        "HttpOnly",
+        "SameSite=Strict",
+        "Secure",
+    ] {
         assert!(set.contains(attr), "{set}");
     }
     let value = cookie.trim_start_matches("door_ceremony=");
@@ -670,11 +821,20 @@ async fn ceremony_cookie_tamper_and_expiry() {
     }});
     let r = send(
         &app,
-        post_json("/-/auth/signin/finish", Some(&format!("door_ceremony={tampered}")), &body),
+        post_json(
+            "/-/auth/signin/finish",
+            Some(&format!("door_ceremony={tampered}")),
+            &body,
+        ),
     )
     .await;
     assert_eq!(r.status, StatusCode::BAD_REQUEST);
-    assert!(r.json()["error"].as_str().expect("msg").contains("Start again"));
+    assert!(
+        r.json()["error"]
+            .as_str()
+            .expect("msg")
+            .contains("Start again")
+    );
 
     // An expired one, sealed correctly, is refused too.
     let expired = serde_json::json!({ "exp": now() - 1, "step": parsed["step"] });
@@ -684,7 +844,11 @@ async fn ceremony_cookie_tamper_and_expiry() {
         .expect("seal");
     let r = send(
         &app,
-        post_json("/-/auth/signin/finish", Some(&format!("door_ceremony={sealed}")), &body),
+        post_json(
+            "/-/auth/signin/finish",
+            Some(&format!("door_ceremony={sealed}")),
+            &body,
+        ),
     )
     .await;
     assert_eq!(r.status, StatusCode::BAD_REQUEST);
@@ -736,7 +900,15 @@ async fn options_are_validated() {
 fn next_is_kept_on_site() {
     use crate::safe_next;
     assert_eq!(safe_next("/reports?x=1"), "/reports?x=1");
-    for bad in ["//evil.example", "/\\evil.example", "https://evil.example", "evil", "/-/auth/signout", "/a\nb", ""] {
+    for bad in [
+        "//evil.example",
+        "/\\evil.example",
+        "https://evil.example",
+        "evil",
+        "/-/auth/signout",
+        "/a\nb",
+        "",
+    ] {
         assert_eq!(safe_next(bad), "/", "{bad:?}");
     }
 }

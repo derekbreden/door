@@ -160,7 +160,9 @@ impl Auth {
         }
         let session_ttl = options.session_ttl.as_secs();
         if session_ttl < 60 * 60 {
-            return Err(AuthError::Config("session_ttl must be at least an hour".into()));
+            return Err(AuthError::Config(
+                "session_ttl must be at least an hour".into(),
+            ));
         }
         let auth = Arc::new(Auth {
             webauthn,
@@ -189,7 +191,10 @@ impl Auth {
     /// (HTML requests) or a 401 JSON answer (everything else). The sign-in routes live under
     /// `/-/auth/` and are added here.
     pub fn protect(self: &Arc<Self>, inner: Router) -> Router {
-        let guarded = inner.layer(middleware::from_fn_with_state(self.clone(), require_session));
+        let guarded = inner.layer(middleware::from_fn_with_state(
+            self.clone(),
+            require_session,
+        ));
         Router::new()
             .nest("/-/auth", routes::router(self.clone()))
             .merge(guarded)
@@ -197,7 +202,9 @@ impl Auth {
 
     pub(crate) fn session_cookie(&self, value: &str, max_age: u64) -> String {
         let secure = if self.secure_cookies { "; Secure" } else { "" };
-        format!("{SESSION_COOKIE}={value}; Path=/; Max-Age={max_age}; HttpOnly; SameSite=Lax{secure}")
+        format!(
+            "{SESSION_COOKIE}={value}; Path=/; Max-Age={max_age}; HttpOnly; SameSite=Lax{secure}"
+        )
     }
 
     pub(crate) fn ceremony_cookie(&self, value: &str, max_age: u64) -> String {
@@ -220,7 +227,11 @@ impl Auth {
     }
 
     /// A `Set-Cookie` value extending `claims` from `now`.
-    pub(crate) fn renewed_session(&self, claims: &SessionClaims, now: u64) -> Result<String, AuthError> {
+    pub(crate) fn renewed_session(
+        &self,
+        claims: &SessionClaims,
+        now: u64,
+    ) -> Result<String, AuthError> {
         let renewed = SessionClaims {
             iat: now,
             exp: now.saturating_add(self.session_ttl),
@@ -287,7 +298,8 @@ impl Auth {
         if used.len() > 10_000 {
             used.clear();
         }
-        used.insert(crypto::sha256(cookie.as_bytes()), exp).is_none()
+        used.insert(crypto::sha256(cookie.as_bytes()), exp)
+            .is_none()
     }
 }
 
@@ -296,7 +308,9 @@ impl Auth {
 pub(crate) fn cookie_values(headers: &HeaderMap, name: &str) -> Vec<String> {
     let mut out = Vec::new();
     for header_value in headers.get_all(header::COOKIE).iter().take(8) {
-        let Ok(s) = header_value.to_str() else { continue };
+        let Ok(s) = header_value.to_str() else {
+            continue;
+        };
         for pair in s.split(';').take(64) {
             if let Some((k, v)) = pair.split_once('=')
                 && k.trim() == name
@@ -314,7 +328,10 @@ pub(crate) fn cookie_values(headers: &HeaderMap, name: &str) -> Vec<String> {
 /// Headers every response from this layer carries.
 pub(crate) fn harden(headers: &mut HeaderMap) {
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    headers.insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
+    headers.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("no-referrer"),
+    );
     headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
     headers.insert(
         header::X_CONTENT_TYPE_OPTIONS,
@@ -352,7 +369,11 @@ pub(crate) fn safe_next(next: &str) -> String {
         && !next.starts_with("/-/auth/")
         && next.len() <= 2048
         && !next.chars().any(|c| c.is_control() || c == '\\');
-    if ok { next.to_string() } else { "/".to_string() }
+    if ok {
+        next.to_string()
+    } else {
+        "/".to_string()
+    }
 }
 
 pub(crate) fn percent_encode(s: &str) -> String {

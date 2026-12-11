@@ -61,9 +61,14 @@ async fn guard(State(auth): State<Arc<Auth>>, req: Request, next: Next) -> Respo
             .insert(header::RETRY_AFTER, HeaderValue::from_static("30"));
         return resp;
     }
-    if req.method() != Method::GET && req.method() != Method::HEAD && !same_origin(&auth, req.headers())
+    if req.method() != Method::GET
+        && req.method() != Method::HEAD
+        && !same_origin(&auth, req.headers())
     {
-        return json_error(StatusCode::FORBIDDEN, "This request did not come from this site.");
+        return json_error(
+            StatusCode::FORBIDDEN,
+            "This request did not come from this site.",
+        );
     }
     let mut resp = next.run(req).await;
     harden(resp.headers_mut());
@@ -213,7 +218,11 @@ struct SignInFinish {
     next: Option<String>,
 }
 
-async fn sign_in_finish(State(auth): State<Arc<Auth>>, headers: HeaderMap, body: Bytes) -> Response {
+async fn sign_in_finish(
+    State(auth): State<Arc<Auth>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
     let now = now();
     let req: SignInFinish = match parse_json(&body) {
         Ok(r) => r,
@@ -247,10 +256,11 @@ async fn sign_in_finish(State(auth): State<Arc<Auth>>, headers: HeaderMap, body:
     let Some(stored) = file.find(&cred_id) else {
         return not_recognised();
     };
-    let result = match auth
-        .webauthn
-        .finish_discoverable_authentication_v2(&req.credential, state, &stored.passkey)
-    {
+    let result = match auth.webauthn.finish_discoverable_authentication_v2(
+        &req.credential,
+        state,
+        &stored.passkey,
+    ) {
         Ok(r) => r,
         Err(e) => {
             tracing::info!(error = %e, "passkey sign-in refused");
@@ -425,7 +435,10 @@ async fn enrol_finish(State(auth): State<Arc<Auth>>, headers: HeaderMap, body: B
     else {
         return json_error(StatusCode::BAD_REQUEST, "Start again.");
     };
-    let passkey = match auth.webauthn.finish_passkey_registration(&req.credential, &state) {
+    let passkey = match auth
+        .webauthn
+        .finish_passkey_registration(&req.credential, &state)
+    {
         Ok(p) => p,
         Err(e) => {
             tracing::info!(error = %e, "passkey registration refused");

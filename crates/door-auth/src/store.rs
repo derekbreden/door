@@ -161,7 +161,9 @@ where
                 Err(object_store::Error::Precondition { .. })
                 | Err(object_store::Error::AlreadyExists { .. }) => {
                     // Someone else wrote first; back off a little, with jitter, and retry.
-                    let jitter = crate::crypto::random_bytes::<1>().map(|b| b[0]).unwrap_or(0);
+                    let jitter = crate::crypto::random_bytes::<1>()
+                        .map(|b| b[0])
+                        .unwrap_or(0);
                     let ms = (u64::from(attempt) + 1) * 5 + u64::from(jitter % 20);
                     tokio::time::sleep(Duration::from_millis(ms)).await;
                 }
@@ -175,7 +177,11 @@ where
                         );
                     }
                     self.store
-                        .put_opts(&self.path, bytes.into(), PutOptions::from(PutMode::Overwrite))
+                        .put_opts(
+                            &self.path,
+                            bytes.into(),
+                            PutOptions::from(PutMode::Overwrite),
+                        )
                         .await?;
                     self.remember(Arc::new(value));
                     return Ok(out);
@@ -267,7 +273,11 @@ impl Tickets {
         let marker = Self::path(hash, ".used");
         match self
             .store
-            .put_opts(&marker, b"1".to_vec().into(), PutOptions::from(PutMode::Create))
+            .put_opts(
+                &marker,
+                b"1".to_vec().into(),
+                PutOptions::from(PutMode::Create),
+            )
             .await
         {
             Ok(_) => {}
@@ -299,7 +309,13 @@ impl Tickets {
         while let Some(Ok(meta)) = listing.next().await {
             let name = meta.location.filename().unwrap_or_default().to_string();
             if let Some(hash) = name.strip_suffix(".json") {
-                if self.load(hash).await.ok().flatten().is_none_or(|t| t.expires <= now) {
+                if self
+                    .load(hash)
+                    .await
+                    .ok()
+                    .flatten()
+                    .is_none_or(|t| t.expires <= now)
+                {
                     stale.push(meta.location.clone());
                 }
             } else if name.ends_with(".used") {
@@ -387,7 +403,10 @@ mod tests {
         // A second machine racing for the same ticket: exactly one wins.
         let other = Tickets::new(store.clone());
         let (r1, r2) = tokio::join!(tickets.consume(&h, now + 2), other.consume(&h, now + 2));
-        let wins = [r1.expect("c1"), r2.expect("c2")].iter().filter(|w| **w).count();
+        let wins = [r1.expect("c1"), r2.expect("c2")]
+            .iter()
+            .filter(|w| **w)
+            .count();
         assert_eq!(wins, 1);
         assert!(!tickets.consume(&h, now + 3).await.expect("again"));
         assert!(!tickets.is_valid(&h, now + 3).await.expect("valid"));
@@ -400,11 +419,24 @@ mod tests {
         let now = 1_000_000;
         let t = tickets.create(now).await.expect("create");
         let h = Tickets::hash(&t).expect("shape");
-        assert!(tickets.is_valid(&h, now + TICKET_TTL_SECS - 1).await.expect("v"));
-        assert!(!tickets.is_valid(&h, now + TICKET_TTL_SECS).await.expect("v"));
+        assert!(
+            tickets
+                .is_valid(&h, now + TICKET_TTL_SECS - 1)
+                .await
+                .expect("v")
+        );
+        assert!(
+            !tickets
+                .is_valid(&h, now + TICKET_TTL_SECS)
+                .await
+                .expect("v")
+        );
         assert!(!tickets.consume(&h, now + TICKET_TTL_SECS).await.expect("c"));
         // An expired ticket is swept when a new one is made.
-        let _ = tickets.create(now + TICKET_TTL_SECS + 1).await.expect("create");
+        let _ = tickets
+            .create(now + TICKET_TTL_SECS + 1)
+            .await
+            .expect("create");
         assert!(tickets.load(&h).await.expect("load").is_none());
     }
 

@@ -235,11 +235,17 @@ mod tests {
         let mut forged = claims(1_000_000);
         forged.exp += 1_000_000;
         let forged_payload = B64.encode(serde_json::to_vec(&forged).expect("json"));
-        assert!(k.verify_session(&format!("{forged_payload}.{tag}"), 1_000_010).is_none());
+        assert!(
+            k.verify_session(&format!("{forged_payload}.{tag}"), 1_000_010)
+                .is_none()
+        );
         // Flipped tag bits.
         let mut t = B64.decode(tag).expect("b64");
         t[0] ^= 1;
-        assert!(k.verify_session(&format!("{payload}.{}", B64.encode(t)), 1_000_010).is_none());
+        assert!(
+            k.verify_session(&format!("{payload}.{}", B64.encode(t)), 1_000_010)
+                .is_none()
+        );
         // Garbage of all kinds.
         for bad in ["", ".", "a.b", "....", &"x".repeat(10_000), payload] {
             assert!(k.verify_session(bad, 1_000_010).is_none());
@@ -253,7 +259,10 @@ mod tests {
     fn sealed_round_trip_and_tamper() {
         let k = keys();
         let sealed = k.seal("ceremony", b"hello state").expect("seal");
-        assert_eq!(k.open("ceremony", &sealed).as_deref(), Some(&b"hello state"[..]));
+        assert_eq!(
+            k.open("ceremony", &sealed).as_deref(),
+            Some(&b"hello state"[..])
+        );
         // Wrong purpose.
         assert!(k.open("other", &sealed).is_none());
         // Every single-byte change is caught.

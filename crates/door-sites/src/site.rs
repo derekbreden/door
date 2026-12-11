@@ -231,7 +231,7 @@ impl StaticSite {
                 self.serve(entry, headers, head, StatusCode::NOT_FOUND)
                     .await
             }
-            None => text_response(StatusCode::NOT_FOUND, "404 Not Found\n", head),
+            None => not_found_page(head),
         }
     }
 
@@ -351,6 +351,27 @@ async fn file_body(path: &Path, start: u64, len: u64) -> io::Result<Body> {
     }
     let stream = ReaderStream::with_capacity(file.take(len), CHUNK).map_ok(Frame::data);
     Ok(StreamBody::new(stream).boxed_unsync())
+}
+
+/// What a visitor sees for a missing page on a site that has no `404.html` of its own.
+const NOT_FOUND_PAGE: &str = concat!(
+    "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\">",
+    "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">",
+    "<title>Page not found</title>",
+    "<style>body{font:17px/1.5 system-ui,sans-serif;margin:18vh auto;max-width:28rem;",
+    "padding:0 1.5rem;color:#1f1f1f;background:#fafafa}a{color:#0b57d0}",
+    "@media(prefers-color-scheme:dark){body{color:#ececec;background:#141414}a{color:#8ab4f8}}",
+    "</style><h1>Page not found</h1><p>There is nothing at this address.</p>",
+    "<p><a href=\"/\">Go to the home page</a></p></html>\n",
+);
+
+fn not_found_page(head: bool) -> Response<Body> {
+    let mut resp = text_response(StatusCode::NOT_FOUND, NOT_FOUND_PAGE, head);
+    resp.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/html; charset=utf-8"),
+    );
+    resp
 }
 
 fn text_response(status: StatusCode, text: &'static str, head: bool) -> Response<Body> {
