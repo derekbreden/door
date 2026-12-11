@@ -949,7 +949,6 @@ dependencies = [
  "door-ui",
  "door-update",
  "door-wire",
- "futures-util",
  "hex",
  "http",
  "http-body",
@@ -960,7 +959,6 @@ dependencies = [
  "rustls",
  "serde",
  "serde_json",
- "time",
  "tokio",
  "tokio-rustls",
  "toml",
@@ -968,7 +966,6 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "uuid",
- "zstd",
 ]
 
 [[package]]
@@ -1026,7 +1023,6 @@ dependencies = [
  "maxminddb",
  "object_store",
  "reqwest",
- "ring",
  "rusqlite",
  "serde_json",
  "tempfile",

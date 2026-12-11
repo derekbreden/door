@@ -37,22 +37,6 @@ fn net(ip: &str) -> String {
     door_record::net_of(ip.parse().unwrap())
 }
 
-/// `record` as a version 1 build would have written it, with `ip` as the client's address.
-fn v1_line(record: &Record, ip: &str) -> String {
-    let mut value = serde_json::to_value(record).unwrap();
-    let obj = value.as_object_mut().unwrap();
-    obj.insert("v".into(), 1.into());
-    for gone in ["visitor", "origin", "crawler"] {
-        obj.remove(gone);
-    }
-    let conn = obj.get_mut("conn").unwrap().as_object_mut().unwrap();
-    conn.remove("net");
-    conn.insert("ip".into(), ip.into());
-    let mut line = serde_json::to_string(&value).unwrap();
-    line.push('\n');
-    line
-}
-
 #[allow(clippy::too_many_arguments)]
 fn request(
     n: u32,
@@ -85,7 +69,6 @@ fn request(
         conn: Conn {
             id: format!("c-{n}"),
             net: net(ip),
-            v1_ip: None,
             port: 50_000,
             local_ip: "198.51.100.1".into(),
             local_port: 443,
@@ -161,7 +144,6 @@ fn connection(n: u32, ts: i64, node: &str) -> Record {
         conn: Conn {
             id: format!("c-{n}"),
             net: "203.0.113.0/24".into(),
-            v1_ip: None,
             port: 1234,
             local_ip: "198.51.100.1".into(),
             local_port: 443,
@@ -683,21 +665,19 @@ fn all_text(conn: &Connection) -> Vec<(String, String)> {
 }
 
 #[tokio::test]
-async fn a_full_address_from_a_version_1_record_is_stored_nowhere() {
+async fn a_full_address_is_stored_nowhere() {
     let dir = tempfile::tempdir().unwrap();
     let store = Arc::new(InMemory::new());
     let t = base_ts();
     let ip = "203.0.113.77";
-    // 203.0.113.77 is cb00714d in a captured header.
-    let packet = "4500003c1c4640004006b1e6cb00714dc6336401c350";
+    // A captured header from 203.0.113.77 (cb00714d) as the writer stores it, host byte blanked.
+    let packet = "4500003c1c4640004006b1e6cb007100c6336401c350";
     let mut first = page(1, t, "ash", ip, "/");
     first.syn.as_mut().unwrap().raw = packet.into();
-    first
-        .req
-        .as_mut()
-        .unwrap()
-        .headers
-        .push(("x-forwarded-for".into(), "192.0.2.43, 203.0.113.77".into()));
+    first.req.as_mut().unwrap().headers.push((
+        "x-forwarded-for".into(),
+        "192.0.2.0/24, 203.0.113.0/24".into(),
+    ));
     let second = page(2, t + MIN, "ash", ip, "/about/");
     let mut probe = connection(3, t + 2 * MIN, "ash");
     probe.syn = Some(Syn {
@@ -705,15 +685,11 @@ async fn a_full_address_from_a_version_1_record_is_stored_nowhere() {
         raw: packet.into(),
         ..Syn::default()
     });
-    let lines = [
-        v1_line(&first, ip),
-        v1_line(&second, ip),
-        v1_line(&probe, ip),
-    ];
-    for line in &lines {
-        assert!(line.contains(ip), "the test lines carry the address");
-    }
-    put(&store, &key(t, "ash", "v1"), compress(&lines.concat())).await;
+    let lines: String = [&first, &second, &probe]
+        .into_iter()
+        .map(Record::to_line)
+        .collect();
+    put(&store, &key(t, "ash", "a"), compress(&lines)).await;
 
     let analysis = open_with(store, dir.path(), table_locator()).await;
     let report = analysis.ingest_once().await.unwrap();
@@ -732,35 +708,22 @@ async fn a_full_address_from_a_version_1_record_is_stored_nowhere() {
         );
     }
 
-    // The address was still used while it was in memory: located, and the two pages grouped.
-    let (net, country, visitor, raw): (String, String, String, String) = conn
+    // Located from the first address of the block, grouped by the stand-in, kept as written.
+    let (net, country, raw): (String, String, String) = conn
         .query_row(
-            "SELECT net, country, visitor, raw FROM requests WHERE id = ?1",
+            "SELECT net, country, raw FROM requests WHERE id = ?1",
             [id(1)],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .unwrap();
     assert_eq!((net.as_str(), country.as_str()), ("203.0.113.0/24", "NZ"));
-    assert_eq!(visitor.len(), 32);
-    assert!(visitor.bytes().all(|b| b.is_ascii_hexdigit()));
-    let kept = Record::from_line(&raw).unwrap();
-    assert_eq!(kept.conn.v1_ip, None);
-    assert_eq!(
-        kept.header("x-forwarded-for"),
-        Some("192.0.2.0/24, 203.0.113.0/24")
-    );
+    assert_eq!(raw, first.to_line().trim_end());
     assert_eq!(count(&conn, "SELECT count(*) FROM visits"), 1);
     assert_eq!(count(&conn, "SELECT requests FROM visits"), 2);
-    let (cnet, cvisitor): (String, String) = conn
-        .query_row("SELECT net, visitor FROM connections", [], |r| {
-            Ok((r.get(0)?, r.get(1)?))
-        })
+    let cnet: String = conn
+        .query_row("SELECT net FROM connections", [], |r| r.get(0))
         .unwrap();
     assert_eq!(cnet, "203.0.113.0/24");
-    assert_ne!(
-        cvisitor, visitor,
-        "a connection's stand-in leaves out site and browser"
-    );
 }
 
 #[tokio::test]
@@ -1011,4 +974,25 @@ fn a_current_database_is_kept() {
     drop(conn);
     let again = ingest::open_db(&path).unwrap();
     assert_eq!(count(&again, "SELECT count(*) FROM ingested_objects"), 1);
+}
+
+#[test]
+fn a_database_stamped_with_the_previous_version_is_emptied() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("previous.sqlite3");
+    let conn = ingest::open_db(&path).unwrap();
+    conn.execute_batch(
+        "INSERT INTO ingested_objects VALUES ('records/v1/dt=2026-12-01/hh=00/a-1-x.ndjson.zst', 1, 1);
+         UPDATE meta SET v = '2' WHERE k = 'schema_version';",
+    )
+    .unwrap();
+    drop(conn);
+    let again = ingest::open_db(&path).unwrap();
+    assert_eq!(count(&again, "SELECT count(*) FROM ingested_objects"), 0);
+    let version: String = again
+        .query_row("SELECT v FROM meta WHERE k = 'schema_version'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!((ingest::DB_VERSION, version.as_str()), ("3", "3"));
 }

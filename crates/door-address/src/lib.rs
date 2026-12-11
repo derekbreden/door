@@ -6,17 +6,15 @@
 //!   store, and deleted when the day is over, so a stand-in cannot be traced back afterwards.
 //! - [`Crawlers`] checks a client that names a crawler against the addresses its operator
 //!   publishes, and gives a verdict to record instead of the address.
-//! - [`Recent`] keeps full addresses for a short while in files on the machine itself, never
-//!   in the object store, so an attacker can be traced and blocked.
+//!
+//! Neither keeps the address: when the connection closes, nothing here remembers it.
 #![forbid(unsafe_code)]
 
 mod crawlers;
 mod keys;
-mod recent;
 
 pub use crawlers::{CrawlerStatus, Crawlers, known_crawlers};
 pub use keys::{KeyStatus, VisitorKeys, key_day};
-pub use recent::{Recent, RecentEntry, RecentStatus, read_recent};
 
 use std::time::{SystemTime, UNIX_EPOCH};
 

@@ -6,10 +6,8 @@
 //! the database is `schema.sql` ([`SCHEMA`]), the contract with the analysis site. A database
 //! built to an earlier layout is emptied when opened and rebuilt from the store.
 //!
-//! Nothing in the database holds a visitor's full address. Records written before version 2
-//! still carry one in memory ([`door_record::Conn::v1_ip`]); ingest uses it only for a location
-//! lookup and a stand-in that lasts as long as the process, and stores the record re-serialized
-//! without it.
+//! Nothing in the database holds a visitor's full address, because no record does: each row
+//! keeps the record's block, stand-in and looked-up answers, and the line exactly as it arrived.
 
 #![forbid(unsafe_code)]
 
@@ -63,9 +61,9 @@ pub struct AnalysisOptions {
     pub prefix: String,
     /// Time between polls of the store, default 15 s.
     pub poll: Duration,
-    /// Location lookups for records that arrived without an answer: those written before
-    /// version 2, and any whose lookup found nothing. Whoever owns it keeps it fresh with
-    /// [`Locator::refresh`]; `None` leaves such records unplaced.
+    /// Location lookups, by the first address of the block, for records whose lookup on the
+    /// server found nothing. Whoever owns it keeps it fresh with [`Locator::refresh`]; `None`
+    /// leaves such records unplaced.
     pub locator: Option<Arc<Locator>>,
 }
 

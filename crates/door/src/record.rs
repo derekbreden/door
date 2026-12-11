@@ -45,7 +45,7 @@ const FIRST_BYTES_KEPT: usize = 64;
 /// What a record keeps of the first bytes a non-TLS client sent, hex encoded. Those bytes
 /// can name another client's address (a PROXY header, a forwarding header in a plain HTTP
 /// request sent to the TLS port), and a record never holds one.
-pub(crate) fn kept_first_bytes(first: &[u8]) -> String {
+fn kept_first_bytes(first: &[u8]) -> String {
     let kept = first
         .get(..first.len().min(FIRST_BYTES_KEPT))
         .unwrap_or(first);
@@ -64,8 +64,9 @@ pub(crate) fn kept_first_bytes(first: &[u8]) -> String {
 /// Everything known about one connection, shared by the records of all its requests.
 ///
 /// `peer` is the client's full address. It is used while the connection is open (location,
-/// crawler lists, the visitor stand-in, the machine's short list of recent addresses) and
-/// is never put in a record: records get [`ConnCtx::conn`], which holds only its block.
+/// crawler lists, the visitor stand-in) and is gone when the connection closes: it is never
+/// put in a record, a log or a file. Records get [`ConnCtx::conn`], which holds only its
+/// block.
 pub struct ConnCtx {
     pub id: String,
     pub node: Arc<str>,
@@ -119,7 +120,6 @@ impl ConnCtx {
         Conn {
             id: self.id.clone(),
             net: door_record::net_of(self.peer.ip()),
-            v1_ip: None,
             port: self.peer.port(),
             local_ip: self.local.ip().to_string(),
             local_port: self.local.port(),

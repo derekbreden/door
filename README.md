@@ -29,7 +29,8 @@ seconds, and kept there. The analysis database is a cache rebuilt from those bat
 
 ## A visitor's address is not kept
 
-The full IP address is used while the connection is open and is never written to a record.
+The full IP address is known only while the visitor is connected. It is never written
+anywhere: not to a record, not to a log, not to a file on the machine.
 
 | The address is needed for | What a record holds instead |
 | --- | --- |
@@ -37,14 +38,17 @@ The full IP address is used while the connection is open and is never written to
 | Telling a real crawler from an impostor | The verdict, from the address lists Google, OpenAI, Anthropic and others publish |
 | Grouping requests into visits | A stand-in: a keyed hash of address, browser and site. The key is random, shared by the machines for one day, then destroyed, so a stand-in cannot be turned back into an address or linked to another day |
 | Re-sorting old traffic when location data or crawler lists improve | The block the address was in: a /24 for IPv4, a /40 for IPv6 |
-| Tracing and blocking an attacker or a runaway scraper | Nothing. Each machine remembers the addresses of its own connections for 48 hours in a local file that is never shipped; `door recent` reads it |
 
 The same cut is applied to every other place an address could ride along: the captured first
 packet, the addresses a proxy writes into forwarding headers, and the first bytes of a
 connection that was not TLS. The machine's log never names a client address.
 
+Every hosted site answers `/-/privacy` with a plain page saying this to its visitors. The server
+writes that page, so it describes what the server does.
+
 The cost: one visitor cannot be recognised across days, so a person who returns on another day
-is counted again, and after 48 hours nobody can say exactly which address did something.
+is counted again. And once a connection has closed nobody can say which address it came from,
+so an attacker or a runaway scraper can be told apart only by its block and what it sent.
 
 ## How it runs
 
@@ -76,7 +80,4 @@ door serve --config /etc/door/door.toml         # run the server
 door self-update --config /etc/door/door.toml   # install the latest release (exit 10 if it did)
 door issue --config door.toml NAME...           # issue a certificate by DNS before a hostname moves here
 door check --config door.toml                   # validate a configuration file
-door recent                                     # on a machine: the busiest addresses it still remembers
-door recent --conn ID                           # on a machine: the address one connection came from
-door reshape [--write]                          # count, or rewrite, stored records from before the address was left out
 ```

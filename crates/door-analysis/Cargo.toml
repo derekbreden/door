@@ -16,7 +16,6 @@ tracing.workspace = true
 thiserror.workspace = true
 futures-util.workspace = true
 reqwest.workspace = true
-ring.workspace = true
 maxminddb = "0.33"
 flate2 = "1.1"
 

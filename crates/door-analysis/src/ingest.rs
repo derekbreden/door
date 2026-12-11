@@ -1,15 +1,10 @@
 //! Writing batch objects into the database: one object, one transaction.
 
-use std::borrow::Cow;
 use std::io::Read;
-use std::net::IpAddr;
 use std::path::Path;
-use std::sync::OnceLock;
 
 use door_record::address::net_base;
 use door_record::{Crawler, Kind, Record};
-use ring::hmac;
-use ring::rand::SystemRandom;
 use rusqlite::types::Value;
 use rusqlite::{Connection, OptionalExtension, Transaction, params, params_from_iter};
 
@@ -25,8 +20,10 @@ use crate::{AnalysisError, SCHEMA};
 pub const VISIT_GAP_US: i64 = 30 * 60 * 1_000_000;
 
 /// The layout `schema.sql` describes, stored as `meta.schema_version`. A database stamped with
-/// anything else is emptied when opened, and ingest rebuilds it from the record files.
-pub(crate) const DB_VERSION: &str = "2";
+/// anything else is emptied when opened, and ingest rebuilds it from the record files. Version 3
+/// has the layout of version 2; it was raised so that every database is rebuilt from the
+/// records as they were rewritten in the store, rather than keeping rows made from the old ones.
+pub(crate) const DB_VERSION: &str = "3";
 
 /// Every table `schema.sql` creates.
 const TABLES: [&str; 5] = [
@@ -106,51 +103,18 @@ fn empty_if_outdated(conn: &Connection) -> Result<(), AnalysisError> {
     Ok(())
 }
 
-/// A stand-in for the visitor of a record written before version 2, which has none: the same
-/// cut as the server's (one address, user agent and site on one UTC day), under a key made once
-/// per process and never stored, so it cannot be recomputed once the process ends.
-fn v1_visitor(day: &str, site: &str, addr: &str, ua: &str) -> Option<String> {
-    static KEY: OnceLock<Option<hmac::Key>> = OnceLock::new();
-    let key = KEY
-        .get_or_init(|| hmac::Key::generate(hmac::HMAC_SHA256, &SystemRandom::new()).ok())
-        .as_ref()?;
-    let mut ctx = hmac::Context::with_key(key);
-    for part in [day, site, addr.trim(), ua] {
-        ctx.update(&(part.len() as u64).to_be_bytes());
-        ctx.update(part.as_bytes());
-    }
-    let tag = ctx.sign();
-    Some(
-        tag.as_ref()
-            .iter()
-            .take(16)
-            .map(|b| format!("{b:02x}"))
-            .collect(),
-    )
+/// The record's own stand-in, when it carries one.
+fn visitor_of(rec: &Record) -> Option<String> {
+    rec.visitor.clone().filter(|v| !v.is_empty())
 }
 
-/// The record's own stand-in, or one made for a record written before version 2.
-fn visitor_of(rec: &Record, site: &str, ua: &str) -> Option<String> {
-    match (&rec.visitor, &rec.conn.v1_ip) {
-        (Some(v), _) if !v.is_empty() => Some(v.clone()),
-        (_, Some(ip)) => v1_visitor(&day_of(rec.ts), site, ip, ua),
-        _ => None,
-    }
-}
-
-/// Where the record came from: the answer it carries, else a lookup of the full address of a
-/// record written before version 2, else of the first address of its block.
+/// Where the record came from: the answer it carries, else a lookup of the first address of
+/// its block.
 fn locate(rec: &Record, locator: Option<&Locator>) -> GeoInfo {
     if let Some(origin) = rec.origin.as_ref().filter(|o| !o.is_empty()) {
         return GeoInfo::from_origin(origin);
     }
-    let addr: Option<IpAddr> = rec
-        .conn
-        .v1_ip
-        .as_deref()
-        .and_then(|ip| ip.trim().parse().ok())
-        .or_else(|| net_base(&rec.conn.net));
-    match (locator, addr) {
+    match (locator, net_base(&rec.conn.net)) {
         (Some(locator), Some(addr)) => locator.lookup(addr),
         _ => GeoInfo {
             network_kind: network_kind(None, None),
@@ -226,21 +190,14 @@ pub(crate) fn ingest_object(
         if is_own_traffic(record) {
             continue;
         }
-        // A line written before version 2 holds the full address; the record read from it
-        // does not, so that is what is kept.
-        let raw: Cow<'_, str> = if record.conn.v1_ip.is_some() {
-            Cow::Owned(record.to_line().trim_end().to_string())
-        } else {
-            Cow::Borrowed(raw)
-        };
         let inserted = match record.kind {
             Kind::Request => {
-                let fresh = insert_request(&tx, locator, record, &raw)?;
+                let fresh = insert_request(&tx, locator, record, raw)?;
                 result.requests += u64::from(fresh);
                 fresh
             }
             Kind::Connection => {
-                let fresh = insert_connection(&tx, locator, record, &raw)?;
+                let fresh = insert_connection(&tx, locator, record, raw)?;
                 result.connections += u64::from(fresh);
                 fresh
             }
@@ -373,7 +330,7 @@ fn insert_request(
     }
     let location = locate(rec, locator);
     let site = route.map(|r| r.site.as_str()).unwrap_or("");
-    let visitor = visitor_of(rec, site, ua.unwrap_or(""));
+    let visitor = visitor_of(rec);
     let query = req.query.as_deref();
     let conditional =
         rec.header("if-none-match").is_some() || rec.header("if-modified-since").is_some();
@@ -546,7 +503,7 @@ fn insert_connection(
         ("day", Value::Text(day_of(rec.ts))),
         ("node", Value::Text(rec.node.clone())),
         ("net", text(Some(&rec.conn.net))),
-        ("visitor", owned(visitor_of(rec, "", ""))),
+        ("visitor", owned(visitor_of(rec))),
         ("port", Value::Integer(i64::from(rec.conn.port))),
         ("local_port", Value::Integer(i64::from(rec.conn.local_port))),
         ("outcome", text(end.map(|e| e.outcome.as_str()))),

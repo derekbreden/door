@@ -11,7 +11,7 @@ CREATE TABLE IF NOT EXISTS requests (
   day              TEXT NOT NULL,      -- YYYY-MM-DD in UTC
   node             TEXT NOT NULL,
   site             TEXT,               -- configured site name
-  handler          TEXT,               -- static | redirect | proxy | analysis | acme | health | none
+  handler          TEXT,               -- static | privacy | redirect | proxy | analysis | acme | health | none
   host             TEXT,
   method           TEXT,
   path             TEXT,

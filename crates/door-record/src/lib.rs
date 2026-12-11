@@ -71,12 +71,7 @@ pub struct Conn {
     pub id: String,
     /// The block of addresses the client was in, as written by [`address::net_of`]:
     /// `203.0.113.0/24` or `2001:db8:ab00::/40`.
-    #[serde(default)]
     pub net: String,
-    /// The client's full address, present only in memory after reading a record written
-    /// before version 2. It is never serialized.
-    #[serde(rename = "ip", default, skip_serializing)]
-    pub v1_ip: Option<String>,
     pub port: u16,
     pub local_ip: String,
     pub local_port: u16,
@@ -270,7 +265,7 @@ pub struct Resp {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Route {
     pub site: String,
-    /// `static`, `redirect`, `proxy`, `analysis`, `acme`, `health`, `none`.
+    /// `static`, `privacy`, `redirect`, `proxy`, `analysis`, `acme`, `health`, `none`.
     pub handler: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
@@ -325,38 +320,9 @@ impl Record {
         line
     }
 
-    /// Reads one line. A record written before version 2 comes back in the current shape:
-    /// its block filled in, its captured packet and forwarding headers cut the same way, and
-    /// its full address only in [`Conn::v1_ip`], which is never written out again.
+    /// Reads one line, as written by [`Record::to_line`].
     pub fn from_line(line: &str) -> Result<Record, serde_json::Error> {
-        let mut record: Record = serde_json::from_str(line.trim_end())?;
-        if record.v < 2 {
-            record.reshape_v1();
-        }
-        Ok(record)
-    }
-
-    fn reshape_v1(&mut self) {
-        if self.conn.net.is_empty()
-            && let Some(addr) = self
-                .conn
-                .v1_ip
-                .as_deref()
-                .and_then(|ip| ip.trim().parse().ok())
-        {
-            self.conn.net = address::net_of(addr);
-        }
-        if let Some(syn) = &mut self.syn {
-            address::mask_packet_source_hex(&mut syn.raw);
-        }
-        if let Some(req) = &mut self.req {
-            for (name, value) in &mut req.headers {
-                if address::FORWARDING_HEADERS.contains(&name.as_str()) {
-                    *value = address::shorten_in_text(value);
-                }
-            }
-        }
-        self.v = SCHEMA_VERSION;
+        serde_json::from_str(line.trim_end())
     }
 }
 
@@ -382,7 +348,6 @@ mod tests {
             conn: Conn {
                 id: "0193b2f0-0000-7000-8000-000000000000".into(),
                 net: "203.0.113.0/24".into(),
-                v1_ip: None,
                 port: 51234,
                 local_ip: "198.51.100.1".into(),
                 local_port: 443,
@@ -461,40 +426,15 @@ mod tests {
         assert!(!line.contains("\"region\""));
     }
 
-    /// A version 1 line as the first builds wrote it.
+    /// A line as the first builds wrote it: the full address in `ip`, no block.
     const V1_LINE: &str = concat!(
         r#"{"v":1,"kind":"request","id":"0193b2f0-0000-7000-8000-000000000001","node":"ash","ts":1796000000000000,"#,
-        r#""conn":{"id":"0193b2f0-0000-7000-8000-000000000000","ip":"203.0.113.9","port":51234,"local_ip":"198.51.100.1","local_port":443,"accepted_ts":1795999999900000,"seq":1},"#,
-        r#""syn":{"ip_version":4,"ttl":52,"df":true,"ecn":false,"window":65535,"mss":1460,"wscale":6,"sack":true,"timestamps":true,"options":"mss,nop,ws,nop,nop,ts,sok,eol","raw":"4500003c1c4640004006b1e6cb007109c6336401c350"},"#,
-        r#""req":{"method":"GET","scheme":"https","authority":"example.com","path":"/","version":"HTTP/2","headers":[["user-agent","test"],["x-forwarded-for","192.0.2.43, 203.0.113.9"]],"body_bytes":0}}"#
+        r#""conn":{"id":"0193b2f0-0000-7000-8000-000000000000","ip":"203.0.113.9","port":51234,"local_ip":"198.51.100.1","local_port":443,"accepted_ts":1795999999900000,"seq":1}}"#
     );
 
     #[test]
-    fn a_version_1_record_is_read_into_the_current_shape() {
-        let record = Record::from_line(V1_LINE).unwrap();
-        assert_eq!(record.v, SCHEMA_VERSION);
-        assert_eq!(record.conn.net, "203.0.113.0/24");
-        assert_eq!(record.conn.v1_ip.as_deref(), Some("203.0.113.9"));
-        assert_eq!(record.visitor, None);
-        assert_eq!(
-            record.header("x-forwarded-for"),
-            Some("192.0.2.0/24, 203.0.113.0/24")
-        );
-        assert!(record.syn.unwrap().raw.contains("cb007100c6336401"));
-    }
-
-    #[test]
-    fn a_full_address_is_never_written_out() {
-        let line = Record::from_line(V1_LINE).unwrap().to_line();
-        assert!(!line.contains("203.0.113.9"));
-        assert!(!line.contains("192.0.2.43"));
-        assert!(!line.contains("cb007109"));
-        assert!(!line.contains("\"ip\""));
-        assert!(line.contains(r#""net":"203.0.113.0/24""#));
-
-        let again = Record::from_line(&line).unwrap();
-        assert_eq!(again.conn.v1_ip, None);
-        assert_eq!(again.conn.net, "203.0.113.0/24");
+    fn a_line_without_a_block_is_refused() {
+        assert!(Record::from_line(V1_LINE).is_err());
     }
 
     #[test]

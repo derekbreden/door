@@ -4,13 +4,13 @@
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::io;
-use std::net::SocketAddr;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use door_acme::{Acme, Certs};
-use door_address::{Crawlers, Recent, VisitorKeys};
+use door_address::{Crawlers, VisitorKeys};
 use door_analysis::{Analysis, Locator};
 use door_net::{ConnHandle, FirstOutcome, Prefixed, Progress, Tap, read_first};
 use door_record::{Route, Tls};
@@ -74,8 +74,6 @@ pub struct App {
     pub keys: Arc<VisitorKeys>,
     /// The address lists crawler operators publish.
     pub crawlers: Arc<Crawlers>,
-    /// Full addresses of recent connections, kept on this machine only and for a short time.
-    pub recent: Recent,
 }
 
 impl App {
@@ -132,6 +130,14 @@ fn canonical(addr: SocketAddr) -> SocketAddr {
     SocketAddr::new(addr.ip().to_canonical(), addr.port())
 }
 
+/// What the analysis site is told about who is asking: the first address of the client's
+/// block, which is all its sign-in rate limit needs and all that outlives the connection.
+fn block_of(peer: SocketAddr) -> SocketAddr {
+    let start = door_record::address::net_base(&door_record::net_of(peer.ip()))
+        .unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
+    SocketAddr::new(start, 0)
+}
+
 async fn connection(
     app: Arc<App>,
     mut stream: TcpStream,
@@ -157,7 +163,6 @@ async fn connection(
         syn,
         handle,
     );
-    app.recent.note(accepted_ts, &ctx.id, peer.ip());
 
     if !tls {
         let (tapped, tap) = Tap::new(stream, HEAD_CAPTURE);
@@ -388,6 +393,10 @@ async fn route(
     }
 
     match &entry.handler {
+        Handler::Static(_) if req.uri().path() == crate::privacy::PATH => (
+            named(&entry.name, "privacy", None),
+            crate::privacy::respond(host),
+        ),
         Handler::Static(site) => {
             let revision = site.revision();
             (
@@ -414,7 +423,7 @@ async fn route(
             let (mut parts, body) = req.into_parts();
             parts
                 .extensions
-                .insert(axum::extract::ConnectInfo(ctx.peer));
+                .insert(axum::extract::ConnectInfo(block_of(ctx.peer)));
             let req = Request::from_parts(parts, axum::body::Body::new(body));
             let response = match router.clone().oneshot(req).await {
                 Ok(response) => response,

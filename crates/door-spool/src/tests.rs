@@ -23,7 +23,6 @@ fn record(n: u32, ts: i64) -> Record {
         conn: Conn {
             id: format!("conn-{n}"),
             net: "203.0.113.0/24".into(),
-            v1_ip: None,
             port: 40000,
             local_ip: "198.51.100.1".into(),
             local_port: 443,

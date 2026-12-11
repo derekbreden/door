@@ -984,7 +984,6 @@ impl Gen {
             conn: Conn {
                 id: conn_id.into(),
                 net: net(ip),
-                v1_ip: None,
                 port: 40_000 + self.rng.below(25_000) as u16,
                 local_ip: "198.51.100.10".into(),
                 local_port: 443,
@@ -1090,7 +1089,6 @@ impl Gen {
             conn: Conn {
                 id: conn_id,
                 net: net(ip),
-                v1_ip: None,
                 port: 30_000 + self.rng.below(30_000) as u16,
                 local_ip: "198.51.100.10".into(),
                 local_port: *self.rng.pick(&[443, 80]),
