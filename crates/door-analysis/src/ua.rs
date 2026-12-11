@@ -64,9 +64,16 @@ const BROWSERS: &[(&str, &str, &str)] = &[
 /// Reads browser, OS and device from a user agent. `Sec-CH-UA-Platform` and `Sec-CH-UA-Mobile`
 /// client hints, when the browser sent them, override what the user agent string claims: Chrome
 /// freezes the OS part of its user agent, and "request desktop site" on Android lies in it.
-pub fn parse_user_agent(user_agent: &str, sec_ch_ua_platform: Option<&str>, sec_ch_ua_mobile: Option<&str>) -> UaInfo {
+pub fn parse_user_agent(
+    user_agent: &str,
+    sec_ch_ua_platform: Option<&str>,
+    sec_ch_ua_mobile: Option<&str>,
+) -> UaInfo {
     let ua = user_agent.trim();
-    let mut info = UaInfo { device: "other", ..UaInfo::default() };
+    let mut info = UaInfo {
+        device: "other",
+        ..UaInfo::default()
+    };
 
     for (token, name, version_token) in BROWSERS {
         if ua.contains(token) {
@@ -129,7 +136,11 @@ fn version_after(ua: &str, token: &str) -> Option<String> {
     }
     let at = ua.find(token)?;
     let rest = ua.get(at + token.len()..)?;
-    let major: String = rest.chars().take_while(|c| c.is_ascii_digit()).take(6).collect();
+    let major: String = rest
+        .chars()
+        .take_while(|c| c.is_ascii_digit())
+        .take(6)
+        .collect();
     (!major.is_empty()).then_some(major)
 }
 
@@ -181,7 +192,11 @@ fn os_from(ua: &str) -> (Option<&'static str>, Option<String>) {
 fn apple_version(ua: &str) -> Option<String> {
     let at = ua.find(" OS ")?;
     let rest = ua.get(at + 4..)?;
-    let version: String = rest.chars().take_while(|c| c.is_ascii_digit() || *c == '_').take(10).collect();
+    let version: String = rest
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || *c == '_')
+        .take(10)
+        .collect();
     let mut parts = version.split('_').filter(|p| !p.is_empty());
     let major = parts.next()?;
     Some(match parts.next() {
@@ -192,8 +207,30 @@ fn apple_version(ua: &str) -> Option<String> {
 
 fn device_from(ua: &str, os: Option<&str>) -> &'static str {
     const TV: &[&str] = &[
-        "SmartTV", "SMART-TV", "Smart TV", "SmartTv", "Web0S", "webOS.TV", "AppleTV", "tvOS", "CrKey", "BRAVIA", "Roku",
-        "GoogleTV", "Android TV", "AndroidTV", "HbbTV", "AFTB", "AFTM", "AFTS", "AFTT", "AFTK", "AFTA", "AFTR", "PlayStation", "Xbox",
+        "SmartTV",
+        "SMART-TV",
+        "Smart TV",
+        "SmartTv",
+        "Web0S",
+        "webOS.TV",
+        "AppleTV",
+        "tvOS",
+        "CrKey",
+        "BRAVIA",
+        "Roku",
+        "GoogleTV",
+        "Android TV",
+        "AndroidTV",
+        "HbbTV",
+        "AFTB",
+        "AFTM",
+        "AFTS",
+        "AFTT",
+        "AFTK",
+        "AFTA",
+        "AFTR",
+        "PlayStation",
+        "Xbox",
     ];
     if TV.iter().any(|t| ua.contains(t)) || (ua.contains("Tizen") && ua.contains("TV")) {
         return "tv";
@@ -238,7 +275,13 @@ mod tests {
         (i.browser, i.version, i.os, i.device)
     }
 
-    fn check(ua: &str, browser: Option<&str>, version: Option<&str>, os: Option<&str>, device: &str) {
+    fn check(
+        ua: &str,
+        browser: Option<&str>,
+        version: Option<&str>,
+        os: Option<&str>,
+        device: &str,
+    ) {
         let (b, v, o, d) = p(ua);
         assert_eq!(b.as_deref(), browser, "browser for {ua}");
         assert_eq!(v.as_deref(), version, "version for {ua}");
@@ -248,39 +291,189 @@ mod tests {
 
     #[test]
     fn common_browsers() {
-        check("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36", Some("Chrome"), Some("131"), Some("macOS"), "desktop");
-        check("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.2903.86", Some("Edge"), Some("131"), Some("Windows"), "desktop");
-        check("Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0", Some("Firefox"), Some("133"), Some("Windows"), "desktop");
-        check("Mozilla/5.0 (X11; Ubuntu; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0", Some("Firefox"), Some("128"), Some("Linux"), "desktop");
-        check("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15", Some("Safari"), Some("18"), Some("macOS"), "desktop");
-        check("Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1", Some("Safari"), Some("18"), Some("iOS"), "mobile");
-        check("Mozilla/5.0 (iPad; CPU OS 17_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Mobile/15E148 Safari/604.1", Some("Safari"), Some("17"), Some("iPadOS"), "tablet");
-        check("Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36", Some("Chrome"), Some("131"), Some("Android"), "mobile");
-        check("Mozilla/5.0 (Linux; Android 14; SM-X710) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36", Some("Chrome"), Some("131"), Some("Android"), "tablet");
-        check("Mozilla/5.0 (Linux; Android 14; SAMSUNG SM-S918B) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/26.0 Chrome/122.0.0.0 Mobile Safari/537.36", Some("Samsung Internet"), Some("26"), Some("Android"), "mobile");
-        check("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36 OPR/115.0.0.0", Some("Opera"), Some("115"), Some("Windows"), "desktop");
-        check("Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0.6778.73 Mobile/15E148 Safari/604.1", Some("Chrome"), Some("131"), Some("iOS"), "mobile");
-        check("Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36", Some("Chrome"), Some("131"), Some("ChromeOS"), "desktop");
+        check(
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+            Some("Chrome"),
+            Some("131"),
+            Some("macOS"),
+            "desktop",
+        );
+        check(
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.2903.86",
+            Some("Edge"),
+            Some("131"),
+            Some("Windows"),
+            "desktop",
+        );
+        check(
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0",
+            Some("Firefox"),
+            Some("133"),
+            Some("Windows"),
+            "desktop",
+        );
+        check(
+            "Mozilla/5.0 (X11; Ubuntu; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0",
+            Some("Firefox"),
+            Some("128"),
+            Some("Linux"),
+            "desktop",
+        );
+        check(
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15",
+            Some("Safari"),
+            Some("18"),
+            Some("macOS"),
+            "desktop",
+        );
+        check(
+            "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1",
+            Some("Safari"),
+            Some("18"),
+            Some("iOS"),
+            "mobile",
+        );
+        check(
+            "Mozilla/5.0 (iPad; CPU OS 17_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Mobile/15E148 Safari/604.1",
+            Some("Safari"),
+            Some("17"),
+            Some("iPadOS"),
+            "tablet",
+        );
+        check(
+            "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
+            Some("Chrome"),
+            Some("131"),
+            Some("Android"),
+            "mobile",
+        );
+        check(
+            "Mozilla/5.0 (Linux; Android 14; SM-X710) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+            Some("Chrome"),
+            Some("131"),
+            Some("Android"),
+            "tablet",
+        );
+        check(
+            "Mozilla/5.0 (Linux; Android 14; SAMSUNG SM-S918B) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/26.0 Chrome/122.0.0.0 Mobile Safari/537.36",
+            Some("Samsung Internet"),
+            Some("26"),
+            Some("Android"),
+            "mobile",
+        );
+        check(
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36 OPR/115.0.0.0",
+            Some("Opera"),
+            Some("115"),
+            Some("Windows"),
+            "desktop",
+        );
+        check(
+            "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0.6778.73 Mobile/15E148 Safari/604.1",
+            Some("Chrome"),
+            Some("131"),
+            Some("iOS"),
+            "mobile",
+        );
+        check(
+            "Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+            Some("Chrome"),
+            Some("131"),
+            Some("ChromeOS"),
+            "desktop",
+        );
     }
 
     #[test]
     fn in_app_browsers() {
-        check("Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Instagram 339.0.3.12.91 (iPhone14,5; iOS 17_5; en_US; en; scale=3.00; 1170x2532; 618120587)", Some("Instagram"), Some("339"), Some("iOS"), "mobile");
-        check("Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 [FBAN/FBIOS;FBAV/470.0.0.38.109;FBBV/628456789;FBDV/iPhone14,5;FBMD/iPhone;FBSN/iOS;FBSV/17.5;FBSS/3;FBID/phone;FBLC/en_US;FBOP/5]", Some("Facebook"), Some("470"), Some("iOS"), "mobile");
-        check("Mozilla/5.0 (Linux; Android 13; Pixel 7 Build/TQ3A.230805.001; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.6778.81 Mobile Safari/537.36 [FB_IAB/FB4A;FBAV/490.0.0.38.109;]", Some("Facebook"), Some("490"), Some("Android"), "mobile");
-        check("Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 [LinkedInApp]/9.30.1", Some("LinkedIn"), None, Some("iOS"), "mobile");
-        check("Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 musical_ly_36.5.0 JsSdk/2.0 NetType/WIFI Channel/App Store ByteLocale/en Region/US", Some("TikTok"), Some("36"), Some("iOS"), "mobile");
-        check("Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Snapchat/13.17.0.39 (like Safari/8618.2.12.10.6, panda)", Some("Snapchat"), Some("13"), Some("iOS"), "mobile");
-        check("Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 [Pinterest/iOS]", Some("Pinterest"), None, Some("iOS"), "mobile");
-        check("Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Safari Line/14.10.0", Some("Line"), Some("14"), Some("iOS"), "mobile");
-        check("Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Twitter for iPhone/10.70", Some("X"), None, Some("iOS"), "mobile");
-        check("Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148", Some("iOS WebView"), None, Some("iOS"), "mobile");
+        check(
+            "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Instagram 339.0.3.12.91 (iPhone14,5; iOS 17_5; en_US; en; scale=3.00; 1170x2532; 618120587)",
+            Some("Instagram"),
+            Some("339"),
+            Some("iOS"),
+            "mobile",
+        );
+        check(
+            "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 [FBAN/FBIOS;FBAV/470.0.0.38.109;FBBV/628456789;FBDV/iPhone14,5;FBMD/iPhone;FBSN/iOS;FBSV/17.5;FBSS/3;FBID/phone;FBLC/en_US;FBOP/5]",
+            Some("Facebook"),
+            Some("470"),
+            Some("iOS"),
+            "mobile",
+        );
+        check(
+            "Mozilla/5.0 (Linux; Android 13; Pixel 7 Build/TQ3A.230805.001; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.6778.81 Mobile Safari/537.36 [FB_IAB/FB4A;FBAV/490.0.0.38.109;]",
+            Some("Facebook"),
+            Some("490"),
+            Some("Android"),
+            "mobile",
+        );
+        check(
+            "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 [LinkedInApp]/9.30.1",
+            Some("LinkedIn"),
+            None,
+            Some("iOS"),
+            "mobile",
+        );
+        check(
+            "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 musical_ly_36.5.0 JsSdk/2.0 NetType/WIFI Channel/App Store ByteLocale/en Region/US",
+            Some("TikTok"),
+            Some("36"),
+            Some("iOS"),
+            "mobile",
+        );
+        check(
+            "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Snapchat/13.17.0.39 (like Safari/8618.2.12.10.6, panda)",
+            Some("Snapchat"),
+            Some("13"),
+            Some("iOS"),
+            "mobile",
+        );
+        check(
+            "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 [Pinterest/iOS]",
+            Some("Pinterest"),
+            None,
+            Some("iOS"),
+            "mobile",
+        );
+        check(
+            "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Safari Line/14.10.0",
+            Some("Line"),
+            Some("14"),
+            Some("iOS"),
+            "mobile",
+        );
+        check(
+            "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Twitter for iPhone/10.70",
+            Some("X"),
+            None,
+            Some("iOS"),
+            "mobile",
+        );
+        check(
+            "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148",
+            Some("iOS WebView"),
+            None,
+            Some("iOS"),
+            "mobile",
+        );
     }
 
     #[test]
     fn tvs_and_others() {
-        check("Mozilla/5.0 (SMART-TV; Linux; Tizen 7.0) AppleWebKit/537.36 (KHTML, like Gecko) 76.0.3809.146/7.0 TV Safari/537.36", None, None, Some("Tizen"), "tv");
-        check("Mozilla/5.0 (Linux; Android 9; AFTSSS) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36", Some("Chrome"), Some("120"), Some("Android"), "tv");
+        check(
+            "Mozilla/5.0 (SMART-TV; Linux; Tizen 7.0) AppleWebKit/537.36 (KHTML, like Gecko) 76.0.3809.146/7.0 TV Safari/537.36",
+            None,
+            None,
+            Some("Tizen"),
+            "tv",
+        );
+        check(
+            "Mozilla/5.0 (Linux; Android 9; AFTSSS) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36",
+            Some("Chrome"),
+            Some("120"),
+            Some("Android"),
+            "tv",
+        );
         check("curl/8.7.1", None, None, None, "other");
         check("", None, None, None, "other");
     }
@@ -293,9 +486,17 @@ mod tests {
         assert_eq!(i.device, "mobile");
         let i = parse_user_agent(ua, Some("\"Android\""), Some("?0"));
         assert_eq!(i.device, "tablet");
-        let i = parse_user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36", Some("\"Windows\""), Some("?0"));
+        let i = parse_user_agent(
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+            Some("\"Windows\""),
+            Some("?0"),
+        );
         assert_eq!((i.os.as_deref(), i.device), (Some("Windows"), "desktop"));
-        let i = parse_user_agent("Mozilla/5.0 (iPhone; CPU iPhone OS 18_1_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1.1 Mobile/15E148 Safari/604.1", None, None);
+        let i = parse_user_agent(
+            "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1.1 Mobile/15E148 Safari/604.1",
+            None,
+            None,
+        );
         assert_eq!(i.os_version.as_deref(), Some("18.1"));
     }
 }

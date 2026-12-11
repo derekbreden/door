@@ -15,7 +15,8 @@ use crate::AnalysisError;
 
 /// The attribution DB-IP asks for wherever data from its Lite databases is shown.
 /// DB-IP requires pages showing these results to link to [`GEO_ATTRIBUTION_URL`].
-pub const GEO_ATTRIBUTION: &str = "IP Geolocation by DB-IP (https://db-ip.com), licensed under CC BY 4.0";
+pub const GEO_ATTRIBUTION: &str =
+    "IP Geolocation by DB-IP (https://db-ip.com), licensed under CC BY 4.0";
 pub const GEO_ATTRIBUTION_URL: &str = "https://db-ip.com";
 
 pub const CITY_FILE: &str = "dbip-city-lite.mmdb";
@@ -76,7 +77,12 @@ impl Geo {
         match dir {
             None => Geo::None,
             Some(dir) => {
-                let mut files = GeoFiles { dir: dir.to_path_buf(), city: None, asn: None, stamps: (None, None) };
+                let mut files = GeoFiles {
+                    dir: dir.to_path_buf(),
+                    city: None,
+                    asn: None,
+                    stamps: (None, None),
+                };
                 files.reload();
                 Geo::Files(Box::new(files))
             }
@@ -86,7 +92,10 @@ impl Geo {
     /// Reopens the files when they appeared or were replaced since the last look.
     pub(crate) fn refresh(&mut self) {
         if let Geo::Files(files) = self {
-            let stamps = (mtime(&files.dir.join(CITY_FILE)), mtime(&files.dir.join(ASN_FILE)));
+            let stamps = (
+                mtime(&files.dir.join(CITY_FILE)),
+                mtime(&files.dir.join(ASN_FILE)),
+            );
             if stamps != files.stamps {
                 files.reload();
             }
@@ -123,26 +132,46 @@ impl GeoFiles {
     fn lookup(&self, addr: IpAddr) -> GeoInfo {
         let mut info = GeoInfo::default();
         if let Some(city) = &self.city
-            && let Ok(found) = city.lookup(addr) {
-                let s = |path: &[PathElement<'_>]| found.decode_path::<String>(path).ok().flatten().filter(|v| !v.is_empty());
-                let f = |path: &[PathElement<'_>]| found.decode_path::<f64>(path).ok().flatten();
-                info.country = s(&[PathElement::Key("country"), PathElement::Key("iso_code")]);
-                info.region = s(&[PathElement::Key("subdivisions"), PathElement::Index(0), PathElement::Key("names"), PathElement::Key("en")]);
-                info.city = s(&[PathElement::Key("city"), PathElement::Key("names"), PathElement::Key("en")]);
-                info.lat = f(&[PathElement::Key("location"), PathElement::Key("latitude")]);
-                info.lon = f(&[PathElement::Key("location"), PathElement::Key("longitude")]);
-                info.timezone = s(&[PathElement::Key("location"), PathElement::Key("time_zone")]);
-                info.continent = s(&[PathElement::Key("continent"), PathElement::Key("code")]);
-            }
-        if let Some(asn) = &self.asn
-            && let Ok(found) = asn.lookup(addr) {
-                info.asn = found.decode_path::<u32>(&[PathElement::Key("autonomous_system_number")]).ok().flatten();
-                info.as_org = found
-                    .decode_path::<String>(&[PathElement::Key("autonomous_system_organization")])
+            && let Ok(found) = city.lookup(addr)
+        {
+            let s = |path: &[PathElement<'_>]| {
+                found
+                    .decode_path::<String>(path)
                     .ok()
                     .flatten()
-                    .filter(|v| !v.is_empty());
-            }
+                    .filter(|v| !v.is_empty())
+            };
+            let f = |path: &[PathElement<'_>]| found.decode_path::<f64>(path).ok().flatten();
+            info.country = s(&[PathElement::Key("country"), PathElement::Key("iso_code")]);
+            info.region = s(&[
+                PathElement::Key("subdivisions"),
+                PathElement::Index(0),
+                PathElement::Key("names"),
+                PathElement::Key("en"),
+            ]);
+            info.city = s(&[
+                PathElement::Key("city"),
+                PathElement::Key("names"),
+                PathElement::Key("en"),
+            ]);
+            info.lat = f(&[PathElement::Key("location"), PathElement::Key("latitude")]);
+            info.lon = f(&[PathElement::Key("location"), PathElement::Key("longitude")]);
+            info.timezone = s(&[PathElement::Key("location"), PathElement::Key("time_zone")]);
+            info.continent = s(&[PathElement::Key("continent"), PathElement::Key("code")]);
+        }
+        if let Some(asn) = &self.asn
+            && let Ok(found) = asn.lookup(addr)
+        {
+            info.asn = found
+                .decode_path::<u32>(&[PathElement::Key("autonomous_system_number")])
+                .ok()
+                .flatten();
+            info.as_org = found
+                .decode_path::<String>(&[PathElement::Key("autonomous_system_organization")])
+                .ok()
+                .flatten()
+                .filter(|v| !v.is_empty());
+        }
         info
     }
 }
@@ -172,49 +201,297 @@ const MOBILE_ASNS: &[u32] = &[
 
 /// Hosting, cloud and CDN networks, matched as lowercase substrings of the AS organisation.
 const HOSTING: &[&str] = &[
-    "amazon", "google llc", "google cloud", "microsoft", "azure", "digitalocean", "hetzner", "ovh", "linode", "akamai",
-    "the constant company", "vultr", "choopa", "oracle", "alibaba", "tencent", "cloudflare", "fastly", "m247", "contabo",
-    "leaseweb", "scaleway", "online s.a.s", "upcloud", "ionos", "1&1", "hostinger", "hostwinds", "kamatera", "colocrossing",
-    "quadranet", "psychz", "datacamp", "cdn77", "g-core", "gcore", "stark industries", "pfcloud", "zenlayer", "huawei cloud",
-    "huawei public cloud", "baidu", "equinix", "rackspace", "softlayer", "netcup", "selectel", "timeweb", "aeza", "clouvider",
-    "datapacket", "worldstream", "servers.com", "latitude.sh", "packet host", "fly.io", "hosting", "datacenter", "data center",
-    "server", "cloud", "vps", "bytedance", "facebook", "meta platforms", "apple inc", "yandex", "censys",
-    "shodan", "internet measurement", "driftnet", "palo alto networks", "hurricane electric", "cogent", "level 3", "zayo",
-    "packethub", "tzulo", "hostroyale", "ipxo", "byteplus", "strato", "host europe", "godaddy", "bluehost", "dreamhost",
-    "a2 hosting", "inmotion", "liquid web", "ionos", "heficed", "nforce", "serverius", "hostkey", "ponynet", "frantech",
-    "buyvm", "racknerd", "dmit", "cloudie", "greencloud", "terrahost", "melbicom", "i3d", "limestone", "wholesale internet",
-    "sharktech", "path network", "ovhcloud", "kaopu", "ucloud", "kingsoft", "chinanet idc",
+    "amazon",
+    "google llc",
+    "google cloud",
+    "microsoft",
+    "azure",
+    "digitalocean",
+    "hetzner",
+    "ovh",
+    "linode",
+    "akamai",
+    "the constant company",
+    "vultr",
+    "choopa",
+    "oracle",
+    "alibaba",
+    "tencent",
+    "cloudflare",
+    "fastly",
+    "m247",
+    "contabo",
+    "leaseweb",
+    "scaleway",
+    "online s.a.s",
+    "upcloud",
+    "ionos",
+    "1&1",
+    "hostinger",
+    "hostwinds",
+    "kamatera",
+    "colocrossing",
+    "quadranet",
+    "psychz",
+    "datacamp",
+    "cdn77",
+    "g-core",
+    "gcore",
+    "stark industries",
+    "pfcloud",
+    "zenlayer",
+    "huawei cloud",
+    "huawei public cloud",
+    "baidu",
+    "equinix",
+    "rackspace",
+    "softlayer",
+    "netcup",
+    "selectel",
+    "timeweb",
+    "aeza",
+    "clouvider",
+    "datapacket",
+    "worldstream",
+    "servers.com",
+    "latitude.sh",
+    "packet host",
+    "fly.io",
+    "hosting",
+    "datacenter",
+    "data center",
+    "server",
+    "cloud",
+    "vps",
+    "bytedance",
+    "facebook",
+    "meta platforms",
+    "apple inc",
+    "yandex",
+    "censys",
+    "shodan",
+    "internet measurement",
+    "driftnet",
+    "palo alto networks",
+    "hurricane electric",
+    "cogent",
+    "level 3",
+    "zayo",
+    "packethub",
+    "tzulo",
+    "hostroyale",
+    "ipxo",
+    "byteplus",
+    "strato",
+    "host europe",
+    "godaddy",
+    "bluehost",
+    "dreamhost",
+    "a2 hosting",
+    "inmotion",
+    "liquid web",
+    "ionos",
+    "heficed",
+    "nforce",
+    "serverius",
+    "hostkey",
+    "ponynet",
+    "frantech",
+    "buyvm",
+    "racknerd",
+    "dmit",
+    "cloudie",
+    "greencloud",
+    "terrahost",
+    "melbicom",
+    "i3d",
+    "limestone",
+    "wholesale internet",
+    "sharktech",
+    "path network",
+    "ovhcloud",
+    "kaopu",
+    "ucloud",
+    "kingsoft",
+    "chinanet idc",
 ];
 
 const EDUCATION: &[&str] = &[
-    "university", "universidad", "universit", "college", "school", "academ", "institute of technology", "polytechnic",
-    "research and education", "education", "internet2", "janet", "deutsches forschungsnetz", "renater", "geant", "cernet",
-    "surf b.v", "aarnet", "canarie", "rediris", "sunet", "nordunet",
+    "university",
+    "universidad",
+    "universit",
+    "college",
+    "school",
+    "academ",
+    "institute of technology",
+    "polytechnic",
+    "research and education",
+    "education",
+    "internet2",
+    "janet",
+    "deutsches forschungsnetz",
+    "renater",
+    "geant",
+    "cernet",
+    "surf b.v",
+    "aarnet",
+    "canarie",
+    "rediris",
+    "sunet",
+    "nordunet",
 ];
 
 const MOBILE_WORDS: &[&str] = &[
-    "mobile", "wireless", "cellular", "cellco", "mobility", "jio", "telcel", "movil", "móvil", "mobil", "celular", "5g",
-    "safaricom", "mtn ", "airtel", "globe telecom", "smart communications", "turkcell", "megafon", "beeline", "vimpelcom",
-    "hutchison", "ee limited", "telefonica o2", "o2 ", "free mobile", "singtel", "starhub", "maxis", "celcom", "digi ",
-    "dtac", "true move", "indosat", "telkomsel", "xl axiata",
+    "mobile",
+    "wireless",
+    "cellular",
+    "cellco",
+    "mobility",
+    "jio",
+    "telcel",
+    "movil",
+    "móvil",
+    "mobil",
+    "celular",
+    "5g",
+    "safaricom",
+    "mtn ",
+    "airtel",
+    "globe telecom",
+    "smart communications",
+    "turkcell",
+    "megafon",
+    "beeline",
+    "vimpelcom",
+    "hutchison",
+    "ee limited",
+    "telefonica o2",
+    "o2 ",
+    "free mobile",
+    "singtel",
+    "starhub",
+    "maxis",
+    "celcom",
+    "digi ",
+    "dtac",
+    "true move",
+    "indosat",
+    "telkomsel",
+    "xl axiata",
 ];
 
 const BUSINESS: &[&str] = &[
-    "bank", "insurance", "government", "ministry", "county of", "city of", "state of", "department of", "hospital", "health",
-    "financial", "airlines", "airport", "federal", "municipal",
+    "bank",
+    "insurance",
+    "government",
+    "ministry",
+    "county of",
+    "city of",
+    "state of",
+    "department of",
+    "hospital",
+    "health",
+    "financial",
+    "airlines",
+    "airport",
+    "federal",
+    "municipal",
 ];
 
 const RESIDENTIAL: &[&str] = &[
-    "comcast", "charter", "spectrum", "cox communications", "verizon", "at&t", "centurylink", "lumen", "frontier",
-    "windstream", "altice", "optimum", "suddenlink", "mediacom", "rcn", "wideopenwest", "sonic", "google fiber",
-    "space exploration", "starlink", "deutsche telekom", "telekom", "british telecommunications", "sky ", "virgin media",
-    "orange", "free sas", "proxad", "sfr", "bouygues", "kpn", "ziggo", "telefonica", "telefónica", "telus", "rogers", "bell canada",
-    "shaw", "videotron", "cogeco", "telstra", "optus", "tpg", "aussie broadband", "ntt", "kddi", "softbank", "chunghwa",
-    "korea telecom", "sk broadband", "lg powercomm", "china telecom", "chinanet", "china unicom", "vnpt", "viettel", "bharti",
-    "bsnl", "act fibernet", "telmex", "claro", "vivo", "net servicos", "telecom italia", "fastweb", "vodafone", "swisscom",
-    "telenor", "telia", "liberty global", "magyar telekom", "a1 telekom", "proximus", "telenet", "eircom", "spark new zealand",
-    "broadband", "cable", "fiber", "fibre", "telecom", "telecommunication", "communications", "dsl", "internet service",
-    "networks", "isp", "net ", "telephone", "cooperative", "co-op", "electric", "wisp",
+    "comcast",
+    "charter",
+    "spectrum",
+    "cox communications",
+    "verizon",
+    "at&t",
+    "centurylink",
+    "lumen",
+    "frontier",
+    "windstream",
+    "altice",
+    "optimum",
+    "suddenlink",
+    "mediacom",
+    "rcn",
+    "wideopenwest",
+    "sonic",
+    "google fiber",
+    "space exploration",
+    "starlink",
+    "deutsche telekom",
+    "telekom",
+    "british telecommunications",
+    "sky ",
+    "virgin media",
+    "orange",
+    "free sas",
+    "proxad",
+    "sfr",
+    "bouygues",
+    "kpn",
+    "ziggo",
+    "telefonica",
+    "telefónica",
+    "telus",
+    "rogers",
+    "bell canada",
+    "shaw",
+    "videotron",
+    "cogeco",
+    "telstra",
+    "optus",
+    "tpg",
+    "aussie broadband",
+    "ntt",
+    "kddi",
+    "softbank",
+    "chunghwa",
+    "korea telecom",
+    "sk broadband",
+    "lg powercomm",
+    "china telecom",
+    "chinanet",
+    "china unicom",
+    "vnpt",
+    "viettel",
+    "bharti",
+    "bsnl",
+    "act fibernet",
+    "telmex",
+    "claro",
+    "vivo",
+    "net servicos",
+    "telecom italia",
+    "fastweb",
+    "vodafone",
+    "swisscom",
+    "telenor",
+    "telia",
+    "liberty global",
+    "magyar telekom",
+    "a1 telekom",
+    "proximus",
+    "telenet",
+    "eircom",
+    "spark new zealand",
+    "broadband",
+    "cable",
+    "fiber",
+    "fibre",
+    "telecom",
+    "telecommunication",
+    "communications",
+    "dsl",
+    "internet service",
+    "networks",
+    "isp",
+    "net ",
+    "telephone",
+    "cooperative",
+    "co-op",
+    "electric",
+    "wisp",
 ];
 
 /// What sort of network an address belongs to, from its AS number and organisation name.
@@ -265,7 +542,10 @@ pub async fn ensure_geo_files(dir: &Path) -> Result<(), AnalysisError> {
         .user_agent(concat!("door/", env!("CARGO_PKG_VERSION")))
         .timeout(Duration::from_secs(600))
         .build()
-        .map_err(|e| AnalysisError::Download { url: String::new(), message: e.to_string() })?;
+        .map_err(|e| AnalysisError::Download {
+            url: String::new(),
+            message: e.to_string(),
+        })?;
     for (file, stem) in [(CITY_FILE, "dbip-city-lite"), (ASN_FILE, "dbip-asn-lite")] {
         let path = dir.join(file);
         let fresh = mtime(&path)
@@ -298,15 +578,29 @@ pub async fn ensure_geo_files(dir: &Path) -> Result<(), AnalysisError> {
 
 /// `YYYY-MM` for this month and the previous one, in UTC.
 fn candidate_months(now: SystemTime) -> [String; 2] {
-    let secs = now.duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let secs = now
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
     let (y, m, _) = crate::derive::civil_from_days((secs / 86_400) as i64);
     let (py, pm) = if m == 1 { (y - 1, 12) } else { (y, m - 1) };
     [format!("{y:04}-{m:02}"), format!("{py:04}-{pm:02}")]
 }
 
-async fn download_gz(client: &reqwest::Client, url: &str, dest: &Path) -> Result<(), AnalysisError> {
-    let err = |message: String| AnalysisError::Download { url: url.to_string(), message };
-    let resp = client.get(url).send().await.map_err(|e| err(e.to_string()))?;
+async fn download_gz(
+    client: &reqwest::Client,
+    url: &str,
+    dest: &Path,
+) -> Result<(), AnalysisError> {
+    let err = |message: String| AnalysisError::Download {
+        url: url.to_string(),
+        message,
+    };
+    let resp = client
+        .get(url)
+        .send()
+        .await
+        .map_err(|e| err(e.to_string()))?;
     if !resp.status().is_success() {
         return Err(err(format!("status {}", resp.status())));
     }
@@ -322,10 +616,19 @@ async fn download_gz(client: &reqwest::Client, url: &str, dest: &Path) -> Result
         }
         tokio::io::AsyncWriteExt::flush(&mut out).await?;
     }
-    let (gz_in, tmp_out, dest_out, url_owned) = (gz_path.clone(), tmp.clone(), dest.to_path_buf(), url.to_string());
+    let (gz_in, tmp_out, dest_out, url_owned) = (
+        gz_path.clone(),
+        tmp.clone(),
+        dest.to_path_buf(),
+        url.to_string(),
+    );
     let result = tokio::task::spawn_blocking(move || -> Result<(), AnalysisError> {
-        let fail = |message: String| AnalysisError::Download { url: url_owned.clone(), message };
-        let mut decoder = flate2::read::GzDecoder::new(std::io::BufReader::new(std::fs::File::open(&gz_in)?));
+        let fail = |message: String| AnalysisError::Download {
+            url: url_owned.clone(),
+            message,
+        };
+        let mut decoder =
+            flate2::read::GzDecoder::new(std::io::BufReader::new(std::fs::File::open(&gz_in)?));
         let mut out = std::io::BufWriter::new(std::fs::File::create(&tmp_out)?);
         std::io::copy(&mut decoder, &mut out).map_err(|e| fail(format!("gunzip: {e}")))?;
         std::io::Write::flush(&mut out)?;
@@ -380,13 +683,21 @@ mod tests {
         std::fs::write(dir.path().join(ASN_FILE), b"").unwrap();
         let mut geo = Geo::open_dir(Some(dir.path()));
         geo.refresh();
-        assert_eq!(geo.lookup("1.1.1.1"), GeoInfo { network_kind: "unknown", ..GeoInfo::default() });
+        assert_eq!(
+            geo.lookup("1.1.1.1"),
+            GeoInfo {
+                network_kind: "unknown",
+                ..GeoInfo::default()
+            }
+        );
     }
 
     /// Runs against real DB-IP files when `DOOR_GEO_DIR` points at them.
     #[test]
     fn real_files_when_present() {
-        let Some(dir) = std::env::var_os("DOOR_GEO_DIR") else { return };
+        let Some(dir) = std::env::var_os("DOOR_GEO_DIR") else {
+            return;
+        };
         let geo = Geo::open_dir(Some(Path::new(&dir)));
         let info = geo.lookup("8.8.8.8");
         assert_eq!(info.country.as_deref(), Some("US"));
@@ -414,17 +725,50 @@ mod tests {
     #[test]
     fn network_kinds() {
         assert_eq!(network_kind(Some(15169), Some("Google LLC")), "hosting");
-        assert_eq!(network_kind(Some(16591), Some("Google Fiber Inc.")), "residential");
-        assert_eq!(network_kind(Some(14618), Some("Amazon.com, Inc.")), "hosting");
-        assert_eq!(network_kind(Some(24940), Some("Hetzner Online GmbH")), "hosting");
-        assert_eq!(network_kind(Some(20473), Some("The Constant Company, LLC")), "hosting");
-        assert_eq!(network_kind(Some(21928), Some("T-Mobile USA, Inc.")), "mobile");
-        assert_eq!(network_kind(Some(20057), Some("AT&T Enterprises, LLC")), "mobile");
-        assert_eq!(network_kind(Some(7018), Some("AT&T Enterprises, LLC")), "residential");
-        assert_eq!(network_kind(Some(7922), Some("Comcast Cable Communications, LLC")), "residential");
-        assert_eq!(network_kind(Some(11351), Some("Charter Communications Inc")), "residential");
-        assert_eq!(network_kind(Some(25), Some("University of California at Berkeley")), "education");
-        assert_eq!(network_kind(Some(1), Some("First National Bank")), "business");
+        assert_eq!(
+            network_kind(Some(16591), Some("Google Fiber Inc.")),
+            "residential"
+        );
+        assert_eq!(
+            network_kind(Some(14618), Some("Amazon.com, Inc.")),
+            "hosting"
+        );
+        assert_eq!(
+            network_kind(Some(24940), Some("Hetzner Online GmbH")),
+            "hosting"
+        );
+        assert_eq!(
+            network_kind(Some(20473), Some("The Constant Company, LLC")),
+            "hosting"
+        );
+        assert_eq!(
+            network_kind(Some(21928), Some("T-Mobile USA, Inc.")),
+            "mobile"
+        );
+        assert_eq!(
+            network_kind(Some(20057), Some("AT&T Enterprises, LLC")),
+            "mobile"
+        );
+        assert_eq!(
+            network_kind(Some(7018), Some("AT&T Enterprises, LLC")),
+            "residential"
+        );
+        assert_eq!(
+            network_kind(Some(7922), Some("Comcast Cable Communications, LLC")),
+            "residential"
+        );
+        assert_eq!(
+            network_kind(Some(11351), Some("Charter Communications Inc")),
+            "residential"
+        );
+        assert_eq!(
+            network_kind(Some(25), Some("University of California at Berkeley")),
+            "education"
+        );
+        assert_eq!(
+            network_kind(Some(1), Some("First National Bank")),
+            "business"
+        );
         assert_eq!(network_kind(Some(2), Some("Zzyzx LLC")), "unknown");
         assert_eq!(network_kind(None, None), "unknown");
     }
@@ -432,8 +776,14 @@ mod tests {
     #[test]
     fn months() {
         let t = SystemTime::UNIX_EPOCH + Duration::from_secs(1_798_000_000); // 2026-12-23
-        assert_eq!(candidate_months(t), ["2026-12".to_string(), "2026-11".to_string()]);
+        assert_eq!(
+            candidate_months(t),
+            ["2026-12".to_string(), "2026-11".to_string()]
+        );
         let t = SystemTime::UNIX_EPOCH + Duration::from_secs(1_767_300_000); // 2026-01-01
-        assert_eq!(candidate_months(t), ["2026-01".to_string(), "2025-12".to_string()]);
+        assert_eq!(
+            candidate_months(t),
+            ["2026-01".to_string(), "2025-12".to_string()]
+        );
     }
 }

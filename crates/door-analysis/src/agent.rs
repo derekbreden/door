@@ -17,7 +17,10 @@ pub struct AgentClass {
 
 impl AgentClass {
     fn named(class: &'static str, name: &str) -> AgentClass {
-        AgentClass { class, name: Some(name.to_string()) }
+        AgentClass {
+            class,
+            name: Some(name.to_string()),
+        }
     }
 }
 
@@ -70,7 +73,11 @@ const AGENTS: &[(&str, &str, &str)] = &[
     ("meta-externalagent", AI_TRAIN, "meta-externalagent"),
     ("facebookbot", AI_TRAIN, "FacebookBot"),
     ("diffbot", AI_TRAIN, "Diffbot"),
-    ("cohere-training-data-crawler", AI_TRAIN, "cohere-training-data-crawler"),
+    (
+        "cohere-training-data-crawler",
+        AI_TRAIN,
+        "cohere-training-data-crawler",
+    ),
     ("cohere-ai", AI_TRAIN, "cohere-ai"),
     ("omgilibot", AI_TRAIN, "Omgilibot"),
     ("omgili", AI_TRAIN, "Omgili"),
@@ -123,8 +130,16 @@ const AGENTS: &[(&str, &str, &str)] = &[
     ("uptimerobot", MONITOR, "UptimeRobot"),
     ("pingdom", MONITOR, "Pingdom"),
     ("statuscake", MONITOR, "StatusCake"),
-    ("cloudflare-traffic-manager", MONITOR, "Cloudflare-Traffic-Manager"),
-    ("cloudflare-healthchecks", MONITOR, "Cloudflare-Healthchecks"),
+    (
+        "cloudflare-traffic-manager",
+        MONITOR,
+        "Cloudflare-Traffic-Manager",
+    ),
+    (
+        "cloudflare-healthchecks",
+        MONITOR,
+        "Cloudflare-Healthchecks",
+    ),
     ("better uptime", MONITOR, "Better Uptime"),
     ("betteruptime", MONITOR, "Better Uptime"),
     ("site24x7", MONITOR, "Site24x7"),
@@ -239,7 +254,9 @@ const AGENTS: &[(&str, &str, &str)] = &[
 ];
 
 /// Words that mark an ordinary crawler when nothing more specific matched.
-const CRAWLER_WORDS: &[&str] = &["bot", "crawler", "spider", "headless", "crawl", "slurp", "scanner"];
+const CRAWLER_WORDS: &[&str] = &[
+    "bot", "crawler", "spider", "headless", "crawl", "slurp", "scanner",
+];
 
 /// Phone brands whose model names contain a crawler word.
 const DEVICE_FALSE_POSITIVES: &[&str] = &["cubot"];
@@ -316,7 +333,8 @@ const PROBE_PATHS: &[&str] = &[
 /// Whether the path is a known attack probe.
 pub fn is_probe_path(path: &str) -> bool {
     let lower = path.to_ascii_lowercase();
-    PROBE_PATHS.iter().any(|p| lower.contains(p)) || lower.ends_with(".php")
+    PROBE_PATHS.iter().any(|p| lower.contains(p))
+        || lower.ends_with(".php")
         || lower.ends_with(".asp")
         || lower.ends_with(".aspx")
         || lower.ends_with(".jsp")
@@ -325,14 +343,18 @@ pub fn is_probe_path(path: &str) -> bool {
 
 /// Classifies who made a request from its user agent, method and path.
 pub fn classify_agent(user_agent: Option<&str>, method: &str, path: &str) -> AgentClass {
-    let method_probe = method.eq_ignore_ascii_case("CONNECT") || method.eq_ignore_ascii_case("TRACE");
+    let method_probe =
+        method.eq_ignore_ascii_case("CONNECT") || method.eq_ignore_ascii_case("TRACE");
     if method_probe || is_probe_path(path) {
         let name = user_agent.and_then(|ua| classify_user_agent(ua).name);
         return AgentClass { class: PROBE, name };
     }
     match user_agent {
         Some(ua) => classify_user_agent(ua),
-        None => AgentClass { class: UNKNOWN, name: None },
+        None => AgentClass {
+            class: UNKNOWN,
+            name: None,
+        },
     }
 }
 
@@ -340,7 +362,10 @@ pub fn classify_agent(user_agent: Option<&str>, method: &str, path: &str) -> Age
 pub fn classify_user_agent(user_agent: &str) -> AgentClass {
     let trimmed = user_agent.trim();
     if trimmed.is_empty() || trimmed == "-" {
-        return AgentClass { class: UNKNOWN, name: None };
+        return AgentClass {
+            class: UNKNOWN,
+            name: None,
+        };
     }
     let lower = trimmed.to_ascii_lowercase();
     if lower.starts_with("door/") {
@@ -357,32 +382,49 @@ pub fn classify_user_agent(user_agent: &str) -> AgentClass {
     if !DEVICE_FALSE_POSITIVES.iter().any(|d| lower.contains(d)) {
         for word in CRAWLER_WORDS {
             if let Some(at) = lower.find(word) {
-                return AgentClass { class: BOT, name: token_around(trimmed, at) };
+                return AgentClass {
+                    class: BOT,
+                    name: token_around(trimmed, at),
+                };
             }
         }
     }
     let info = ua::parse_user_agent(trimmed, None, None);
     if info.browser.is_some() && looks_like_browser(&lower) {
-        return AgentClass { class: HUMAN, name: None };
+        return AgentClass {
+            class: HUMAN,
+            name: None,
+        };
     }
-    AgentClass { class: UNKNOWN, name: None }
+    AgentClass {
+        class: UNKNOWN,
+        name: None,
+    }
 }
 
 /// Real browsers send a Mozilla/5.0 prefix and a rendering engine token.
 fn looks_like_browser(lower: &str) -> bool {
     (lower.starts_with("mozilla/5.0") || lower.starts_with("opera/"))
-        && (lower.contains("applewebkit") || lower.contains("gecko/") || lower.contains("trident/") || lower.contains("presto/"))
+        && (lower.contains("applewebkit")
+            || lower.contains("gecko/")
+            || lower.contains("trident/")
+            || lower.contains("presto/"))
 }
 
 /// The product token containing byte offset `at`, without its version, e.g. `FooBot` from
 /// `Mozilla/5.0 (compatible; FooBot/2.1; +https://foo.example)`.
 fn token_around(ua: &str, at: usize) -> Option<String> {
-    let is_sep = |c: char| c.is_whitespace() || matches!(c, ';' | '(' | ')' | ',' | '+' | '[' | ']');
+    let is_sep =
+        |c: char| c.is_whitespace() || matches!(c, ';' | '(' | ')' | ',' | '+' | '[' | ']');
     let start = ua.get(..at)?.rfind(is_sep).map(|i| i + 1).unwrap_or(0);
     let rest = ua.get(start..)?;
     let end = rest.find(is_sep).unwrap_or(rest.len());
     let token = rest.get(..end)?;
-    let token = token.split('/').next().unwrap_or(token).trim_matches(|c: char| !c.is_alphanumeric());
+    let token = token
+        .split('/')
+        .next()
+        .unwrap_or(token)
+        .trim_matches(|c: char| !c.is_alphanumeric());
     if token.is_empty() || token.len() > 40 || token.contains("http") {
         None
     } else {
@@ -407,65 +449,257 @@ mod tests {
 
     #[test]
     fn ai_crawlers_and_fetchers() {
-        check("Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; GPTBot/1.2; +https://openai.com/gptbot)", AI_TRAIN, Some("GPTBot"));
-        check("Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; ChatGPT-User/1.0; +https://openai.com/bot", AI_USER, Some("ChatGPT-User"));
-        check("Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; OAI-SearchBot/1.0; +https://openai.com/searchbot", AI_SEARCH, Some("OAI-SearchBot"));
-        check("Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; ClaudeBot/1.0; +claudebot@anthropic.com)", AI_TRAIN, Some("ClaudeBot"));
-        check("Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; Claude-User/1.0; +Claude-User@anthropic.com)", AI_USER, Some("Claude-User"));
-        check("Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; Claude-SearchBot/1.0; +Claude-SearchBot@anthropic.com)", AI_SEARCH, Some("Claude-SearchBot"));
-        check("Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; PerplexityBot/1.0; +https://perplexity.ai/perplexitybot)", AI_SEARCH, Some("PerplexityBot"));
-        check("Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; Perplexity-User/1.0; +https://perplexity.ai/perplexity-user)", AI_USER, Some("Perplexity-User"));
-        check("CCBot/2.0 (https://commoncrawl.org/faq/)", AI_TRAIN, Some("CCBot"));
-        check("Mozilla/5.0 (Linux; Android 5.0) AppleWebKit/537.36 (KHTML, like Gecko) Mobile Safari/537.36 (compatible; Bytespider; spider-feedback@bytedance.com)", AI_TRAIN, Some("Bytespider"));
-        check("Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; Amazonbot/0.1; +https://developer.amazon.com/support/amazonbot) Chrome/119.0.6045.214 Safari/537.36", AI_TRAIN, Some("Amazonbot"));
-        check("meta-externalagent/1.1 (+https://developers.facebook.com/docs/sharing/webmasters/crawler)", AI_TRAIN, Some("meta-externalagent"));
-        check("meta-externalfetcher/1.1 (+https://developers.facebook.com/docs/sharing/webmasters/crawler)", AI_USER, Some("meta-externalfetcher"));
-        check("Mozilla/5.0 (Linux; Android 7.0;) AppleWebKit/537.36 (KHTML, like Gecko) Mobile Safari/537.36 (compatible; PetalBot;+https://webmaster.petalsearch.com/site/petalbot)", AI_TRAIN, Some("PetalBot"));
-        check("Mozilla/5.0 (compatible; Diffbot/0.1; +http://www.diffbot.com)", AI_TRAIN, Some("Diffbot"));
-        check("DuckAssistBot/1.2; (+http://duckduckgo.com/duckassistbot.html)", AI_USER, Some("DuckAssistBot"));
-        check("Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; MistralAI-User/1.0; +https://docs.mistral.ai/robots)", AI_USER, Some("MistralAI-User"));
-        check("Mozilla/5.0 (compatible; YouBot (+http://www.you.com))", AI_SEARCH, Some("YouBot"));
+        check(
+            "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; GPTBot/1.2; +https://openai.com/gptbot)",
+            AI_TRAIN,
+            Some("GPTBot"),
+        );
+        check(
+            "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; ChatGPT-User/1.0; +https://openai.com/bot",
+            AI_USER,
+            Some("ChatGPT-User"),
+        );
+        check(
+            "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; OAI-SearchBot/1.0; +https://openai.com/searchbot",
+            AI_SEARCH,
+            Some("OAI-SearchBot"),
+        );
+        check(
+            "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; ClaudeBot/1.0; +claudebot@anthropic.com)",
+            AI_TRAIN,
+            Some("ClaudeBot"),
+        );
+        check(
+            "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; Claude-User/1.0; +Claude-User@anthropic.com)",
+            AI_USER,
+            Some("Claude-User"),
+        );
+        check(
+            "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; Claude-SearchBot/1.0; +Claude-SearchBot@anthropic.com)",
+            AI_SEARCH,
+            Some("Claude-SearchBot"),
+        );
+        check(
+            "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; PerplexityBot/1.0; +https://perplexity.ai/perplexitybot)",
+            AI_SEARCH,
+            Some("PerplexityBot"),
+        );
+        check(
+            "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; Perplexity-User/1.0; +https://perplexity.ai/perplexity-user)",
+            AI_USER,
+            Some("Perplexity-User"),
+        );
+        check(
+            "CCBot/2.0 (https://commoncrawl.org/faq/)",
+            AI_TRAIN,
+            Some("CCBot"),
+        );
+        check(
+            "Mozilla/5.0 (Linux; Android 5.0) AppleWebKit/537.36 (KHTML, like Gecko) Mobile Safari/537.36 (compatible; Bytespider; spider-feedback@bytedance.com)",
+            AI_TRAIN,
+            Some("Bytespider"),
+        );
+        check(
+            "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; Amazonbot/0.1; +https://developer.amazon.com/support/amazonbot) Chrome/119.0.6045.214 Safari/537.36",
+            AI_TRAIN,
+            Some("Amazonbot"),
+        );
+        check(
+            "meta-externalagent/1.1 (+https://developers.facebook.com/docs/sharing/webmasters/crawler)",
+            AI_TRAIN,
+            Some("meta-externalagent"),
+        );
+        check(
+            "meta-externalfetcher/1.1 (+https://developers.facebook.com/docs/sharing/webmasters/crawler)",
+            AI_USER,
+            Some("meta-externalfetcher"),
+        );
+        check(
+            "Mozilla/5.0 (Linux; Android 7.0;) AppleWebKit/537.36 (KHTML, like Gecko) Mobile Safari/537.36 (compatible; PetalBot;+https://webmaster.petalsearch.com/site/petalbot)",
+            AI_TRAIN,
+            Some("PetalBot"),
+        );
+        check(
+            "Mozilla/5.0 (compatible; Diffbot/0.1; +http://www.diffbot.com)",
+            AI_TRAIN,
+            Some("Diffbot"),
+        );
+        check(
+            "DuckAssistBot/1.2; (+http://duckduckgo.com/duckassistbot.html)",
+            AI_USER,
+            Some("DuckAssistBot"),
+        );
+        check(
+            "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; MistralAI-User/1.0; +https://docs.mistral.ai/robots)",
+            AI_USER,
+            Some("MistralAI-User"),
+        );
+        check(
+            "Mozilla/5.0 (compatible; YouBot (+http://www.you.com))",
+            AI_SEARCH,
+            Some("YouBot"),
+        );
     }
 
     #[test]
     fn link_previews() {
-        check("Slackbot-LinkExpanding 1.0 (+https://api.slack.com/robots)", PREVIEW, Some("Slackbot-LinkExpanding"));
-        check("Slack-ImgProxy (+https://api.slack.com/robots)", PREVIEW, Some("Slack-ImgProxy"));
+        check(
+            "Slackbot-LinkExpanding 1.0 (+https://api.slack.com/robots)",
+            PREVIEW,
+            Some("Slackbot-LinkExpanding"),
+        );
+        check(
+            "Slack-ImgProxy (+https://api.slack.com/robots)",
+            PREVIEW,
+            Some("Slack-ImgProxy"),
+        );
         check("Twitterbot/1.0", PREVIEW, Some("Twitterbot"));
-        check("facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)", PREVIEW, Some("facebookexternalhit"));
-        check("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_11_1) AppleWebKit/601.2.4 (KHTML, like Gecko) Version/9.0.1 Safari/601.2.4 facebookexternalhit/1.1 Facebot Twitterbot/1.0", PREVIEW, Some("iMessage"));
-        check("Mozilla/5.0 (compatible; Discordbot/2.0; +https://discordapp.com)", PREVIEW, Some("Discordbot"));
+        check(
+            "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)",
+            PREVIEW,
+            Some("facebookexternalhit"),
+        );
+        check(
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_11_1) AppleWebKit/601.2.4 (KHTML, like Gecko) Version/9.0.1 Safari/601.2.4 facebookexternalhit/1.1 Facebot Twitterbot/1.0",
+            PREVIEW,
+            Some("iMessage"),
+        );
+        check(
+            "Mozilla/5.0 (compatible; Discordbot/2.0; +https://discordapp.com)",
+            PREVIEW,
+            Some("Discordbot"),
+        );
         check("WhatsApp/2.23.20.0 A", PREVIEW, Some("WhatsApp"));
-        check("TelegramBot (like TwitterBot)", PREVIEW, Some("TelegramBot"));
-        check("LinkedInBot/1.0 (compatible; Mozilla/5.0; Apache-HttpClient +http://www.linkedin.com)", PREVIEW, Some("LinkedInBot"));
-        check("Pinterestbot/1.0 (+http://www.pinterest.com/bot.html)", PREVIEW, Some("Pinterestbot"));
-        check("Mastodon/4.2.10 (http.rb/5.1.1; +https://mastodon.social/)", PREVIEW, Some("Mastodon"));
-        check("Mozilla/5.0 (compatible; Bluesky Cardyb/1.1; +mailto:support@bsky.app)", PREVIEW, Some("Bluesky Cardyb"));
-        check("Mozilla/5.0 (Windows NT 6.1; WOW64) SkypeUriPreview Preview/0.5 skype-url-preview@microsoft.com", PREVIEW, Some("Skype URI preview"));
-        check("Mozilla/5.0 (compatible; Embedly/0.2; +http://support.embed.ly/)", PREVIEW, Some("Embedly"));
-        check("Mozilla/5.0 (compatible; redditbot/1.0; +http://www.reddit.com/feedback)", PREVIEW, Some("redditbot"));
+        check(
+            "TelegramBot (like TwitterBot)",
+            PREVIEW,
+            Some("TelegramBot"),
+        );
+        check(
+            "LinkedInBot/1.0 (compatible; Mozilla/5.0; Apache-HttpClient +http://www.linkedin.com)",
+            PREVIEW,
+            Some("LinkedInBot"),
+        );
+        check(
+            "Pinterestbot/1.0 (+http://www.pinterest.com/bot.html)",
+            PREVIEW,
+            Some("Pinterestbot"),
+        );
+        check(
+            "Mastodon/4.2.10 (http.rb/5.1.1; +https://mastodon.social/)",
+            PREVIEW,
+            Some("Mastodon"),
+        );
+        check(
+            "Mozilla/5.0 (compatible; Bluesky Cardyb/1.1; +mailto:support@bsky.app)",
+            PREVIEW,
+            Some("Bluesky Cardyb"),
+        );
+        check(
+            "Mozilla/5.0 (Windows NT 6.1; WOW64) SkypeUriPreview Preview/0.5 skype-url-preview@microsoft.com",
+            PREVIEW,
+            Some("Skype URI preview"),
+        );
+        check(
+            "Mozilla/5.0 (compatible; Embedly/0.2; +http://support.embed.ly/)",
+            PREVIEW,
+            Some("Embedly"),
+        );
+        check(
+            "Mozilla/5.0 (compatible; redditbot/1.0; +http://www.reddit.com/feedback)",
+            PREVIEW,
+            Some("redditbot"),
+        );
     }
 
     #[test]
     fn crawlers_monitors_and_tools() {
-        check("Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)", BOT, Some("Googlebot"));
-        check("Mozilla/5.0 (Linux; Android 6.0.1; Nexus 5X Build/MMB29P) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.6778.69 Mobile Safari/537.36 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)", BOT, Some("Googlebot"));
+        check(
+            "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)",
+            BOT,
+            Some("Googlebot"),
+        );
+        check(
+            "Mozilla/5.0 (Linux; Android 6.0.1; Nexus 5X Build/MMB29P) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.6778.69 Mobile Safari/537.36 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)",
+            BOT,
+            Some("Googlebot"),
+        );
         check("Googlebot-Image/1.0", BOT, Some("Googlebot-Image"));
-        check("Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; bingbot/2.0; +http://www.bing.com/bingbot.htm) Chrome/116.0.1938.76 Safari/537.36", BOT, Some("bingbot"));
-        check("DuckDuckBot/1.1; (+http://duckduckgo.com/duckduckbot.html)", BOT, Some("DuckDuckBot"));
-        check("Mozilla/5.0 (compatible; YandexBot/3.0; +http://yandex.com/bots)", BOT, Some("YandexBot"));
-        check("Mozilla/5.0 (compatible; Baiduspider/2.0; +http://www.baidu.com/search/spider.html)", BOT, Some("Baiduspider"));
-        check("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15 (Applebot/0.1; +http://www.apple.com/go/applebot)", BOT, Some("Applebot"));
-        check("Mozilla/5.0 (compatible; AhrefsBot/7.0; +http://ahrefs.com/robot/)", BOT, Some("AhrefsBot"));
-        check("Mozilla/5.0 (compatible; SemrushBot/7~bl; +http://www.semrush.com/bot.html)", BOT, Some("SemrushBot"));
-        check("Mozilla/5.0 (compatible; MJ12bot/v1.4.8; http://mj12bot.com/)", BOT, Some("MJ12bot"));
-        check("Mozilla/5.0 (compatible; DotBot/1.2; +https://opensiteexplorer.org/dotbot; help@moz.com)", BOT, Some("DotBot"));
-        check("Mozilla/5.0 (compatible; Odd-CrawlerThing/3.1; +https://example.org)", BOT, Some("Odd-CrawlerThing"));
-        check("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/120.0.0.0 Safari/537.36", BOT, Some("HeadlessChrome"));
-        check("Mozilla/5.0+(compatible; UptimeRobot/2.0; http://www.uptimerobot.com/)", MONITOR, Some("UptimeRobot"));
-        check("Pingdom.com_bot_version_1.4_(http://www.pingdom.com/)", MONITOR, Some("Pingdom"));
-        check("Mozilla/5.0 (compatible; StatusCake)", MONITOR, Some("StatusCake"));
-        check("Mozilla/5.0 (compatible; Cloudflare-Traffic-Manager/1.0; +https://www.cloudflare.com/traffic-manager/; pool-id: 0123456789abcdef)", MONITOR, Some("Cloudflare-Traffic-Manager"));
+        check(
+            "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; bingbot/2.0; +http://www.bing.com/bingbot.htm) Chrome/116.0.1938.76 Safari/537.36",
+            BOT,
+            Some("bingbot"),
+        );
+        check(
+            "DuckDuckBot/1.1; (+http://duckduckgo.com/duckduckbot.html)",
+            BOT,
+            Some("DuckDuckBot"),
+        );
+        check(
+            "Mozilla/5.0 (compatible; YandexBot/3.0; +http://yandex.com/bots)",
+            BOT,
+            Some("YandexBot"),
+        );
+        check(
+            "Mozilla/5.0 (compatible; Baiduspider/2.0; +http://www.baidu.com/search/spider.html)",
+            BOT,
+            Some("Baiduspider"),
+        );
+        check(
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15 (Applebot/0.1; +http://www.apple.com/go/applebot)",
+            BOT,
+            Some("Applebot"),
+        );
+        check(
+            "Mozilla/5.0 (compatible; AhrefsBot/7.0; +http://ahrefs.com/robot/)",
+            BOT,
+            Some("AhrefsBot"),
+        );
+        check(
+            "Mozilla/5.0 (compatible; SemrushBot/7~bl; +http://www.semrush.com/bot.html)",
+            BOT,
+            Some("SemrushBot"),
+        );
+        check(
+            "Mozilla/5.0 (compatible; MJ12bot/v1.4.8; http://mj12bot.com/)",
+            BOT,
+            Some("MJ12bot"),
+        );
+        check(
+            "Mozilla/5.0 (compatible; DotBot/1.2; +https://opensiteexplorer.org/dotbot; help@moz.com)",
+            BOT,
+            Some("DotBot"),
+        );
+        check(
+            "Mozilla/5.0 (compatible; Odd-CrawlerThing/3.1; +https://example.org)",
+            BOT,
+            Some("Odd-CrawlerThing"),
+        );
+        check(
+            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/120.0.0.0 Safari/537.36",
+            BOT,
+            Some("HeadlessChrome"),
+        );
+        check(
+            "Mozilla/5.0+(compatible; UptimeRobot/2.0; http://www.uptimerobot.com/)",
+            MONITOR,
+            Some("UptimeRobot"),
+        );
+        check(
+            "Pingdom.com_bot_version_1.4_(http://www.pingdom.com/)",
+            MONITOR,
+            Some("Pingdom"),
+        );
+        check(
+            "Mozilla/5.0 (compatible; StatusCake)",
+            MONITOR,
+            Some("StatusCake"),
+        );
+        check(
+            "Mozilla/5.0 (compatible; Cloudflare-Traffic-Manager/1.0; +https://www.cloudflare.com/traffic-manager/; pool-id: 0123456789abcdef)",
+            MONITOR,
+            Some("Cloudflare-Traffic-Manager"),
+        );
         check("door/0.1.0 health", MONITOR, Some("door"));
         check("curl/8.7.1", TOOL, Some("curl"));
         check("Wget/1.21.4", TOOL, Some("Wget"));
@@ -474,7 +708,11 @@ mod tests {
         check("Python/3.12 aiohttp/3.9.5", TOOL, Some("aiohttp"));
         check("python-httpx/0.27.0", TOOL, Some("httpx"));
         check("Go-http-client/2.0", TOOL, Some("Go-http-client"));
-        check("node-fetch/1.0 (+https://github.com/bitinn/node-fetch)", TOOL, Some("node-fetch"));
+        check(
+            "node-fetch/1.0 (+https://github.com/bitinn/node-fetch)",
+            TOOL,
+            Some("node-fetch"),
+        );
         check("undici", TOOL, Some("undici"));
         check("axios/1.7.2", TOOL, Some("axios"));
         check("okhttp/4.12.0", TOOL, Some("okhttp"));
@@ -487,10 +725,26 @@ mod tests {
 
     #[test]
     fn people_and_unknowns() {
-        check("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36", HUMAN, None);
-        check("Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1", HUMAN, None);
-        check("Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0", HUMAN, None);
-        check("Mozilla/5.0 (Linux; Android 10; CUBOT X30) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36", HUMAN, None);
+        check(
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+            HUMAN,
+            None,
+        );
+        check(
+            "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1",
+            HUMAN,
+            None,
+        );
+        check(
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0",
+            HUMAN,
+            None,
+        );
+        check(
+            "Mozilla/5.0 (Linux; Android 10; CUBOT X30) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36",
+            HUMAN,
+            None,
+        );
         check("", UNKNOWN, None);
         check("Mozilla/5.0", UNKNOWN, None);
         check("something odd", UNKNOWN, None);
@@ -500,12 +754,36 @@ mod tests {
     #[test]
     fn probes_win_over_user_agents() {
         let chrome = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
-        for path in ["/wp-login.php", "/xmlrpc.php", "/.env", "/.git/config", "/phpmyadmin/", "/cgi-bin/luci", "/vendor/phpunit/phpunit/src/Util/PHP/eval-stdin.php", "/actuator/health"] {
-            assert_eq!(classify_agent(Some(chrome), "GET", path).class, PROBE, "{path}");
+        for path in [
+            "/wp-login.php",
+            "/xmlrpc.php",
+            "/.env",
+            "/.git/config",
+            "/phpmyadmin/",
+            "/cgi-bin/luci",
+            "/vendor/phpunit/phpunit/src/Util/PHP/eval-stdin.php",
+            "/actuator/health",
+        ] {
+            assert_eq!(
+                classify_agent(Some(chrome), "GET", path).class,
+                PROBE,
+                "{path}"
+            );
         }
-        assert_eq!(classify_agent(Some(chrome), "CONNECT", "example.com:443").class, PROBE);
+        assert_eq!(
+            classify_agent(Some(chrome), "CONNECT", "example.com:443").class,
+            PROBE
+        );
         assert_eq!(classify_agent(Some("curl/8.0"), "TRACE", "/").class, PROBE);
-        assert_eq!(classify_agent(Some("curl/8.0"), "GET", "/.env").name.as_deref(), Some("curl"));
-        assert_eq!(classify_agent(Some(chrome), "GET", "/blog/environment/").class, HUMAN);
+        assert_eq!(
+            classify_agent(Some("curl/8.0"), "GET", "/.env")
+                .name
+                .as_deref(),
+            Some("curl")
+        );
+        assert_eq!(
+            classify_agent(Some(chrome), "GET", "/blog/environment/").class,
+            HUMAN
+        );
     }
 }

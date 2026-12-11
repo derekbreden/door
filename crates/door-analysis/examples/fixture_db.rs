@@ -9,7 +9,9 @@ fn main() {
     };
     let path = std::path::PathBuf::from(path);
     let result = match args.next().as_deref() {
-        Some("now") => door_analysis::fixtures::write_database_ending(&path, door_record::now_micros()),
+        Some("now") => {
+            door_analysis::fixtures::write_database_ending(&path, door_record::now_micros())
+        }
         _ => door_analysis::fixtures::write_database(&path),
     };
     match result {

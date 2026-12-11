@@ -22,7 +22,18 @@ fn id(n: u32) -> String {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn request(n: u32, ts: i64, node: &str, ip: &str, ua: &str, path: &str, query: Option<&str>, status: u16, ct: &str, dest: Option<&str>) -> Record {
+fn request(
+    n: u32,
+    ts: i64,
+    node: &str,
+    ip: &str,
+    ua: &str,
+    path: &str,
+    query: Option<&str>,
+    status: u16,
+    ct: &str,
+    dest: Option<&str>,
+) -> Record {
     let mut headers = vec![("user-agent".to_string(), ua.to_string())];
     if let Some(d) = dest {
         headers.push(("sec-fetch-dest".into(), d.into()));
@@ -39,8 +50,23 @@ fn request(n: u32, ts: i64, node: &str, ip: &str, ua: &str, path: &str, query: O
         id: id(n),
         node: node.into(),
         ts,
-        conn: Conn { id: format!("c-{n}"), ip: ip.into(), port: 50_000, local_ip: "198.51.100.1".into(), local_port: 443, accepted_ts: ts, seq: 1 },
-        syn: Some(Syn { ip_version: 4, ttl: 51, window: 64240, mss: Some(1460), options: "mss,sok,ts,nop,ws".into(), ..Syn::default() }),
+        conn: Conn {
+            id: format!("c-{n}"),
+            ip: ip.into(),
+            port: 50_000,
+            local_ip: "198.51.100.1".into(),
+            local_port: 443,
+            accepted_ts: ts,
+            seq: 1,
+        },
+        syn: Some(Syn {
+            ip_version: 4,
+            ttl: 51,
+            window: 64240,
+            mss: Some(1460),
+            options: "mss,sok,ts,nop,ws".into(),
+            ..Syn::default()
+        }),
         tls: None,
         h2: None,
         req: Some(Req {
@@ -53,15 +79,40 @@ fn request(n: u32, ts: i64, node: &str, ip: &str, ua: &str, path: &str, query: O
             headers,
             body_bytes: 0,
         }),
-        resp: Some(Resp { status, headers: vec![("content-type".into(), ct.into())], body_bytes: 1000, ttfb_us: 100, total_us: 200, completed: true }),
-        route: Some(Route { site: "example".into(), handler: "static".into(), detail: None }),
-        tcp: Some(TcpStats { rtt_us: 23_456, ..TcpStats::default() }),
+        resp: Some(Resp {
+            status,
+            headers: vec![("content-type".into(), ct.into())],
+            body_bytes: 1000,
+            ttfb_us: 100,
+            total_us: 200,
+            completed: true,
+        }),
+        route: Some(Route {
+            site: "example".into(),
+            handler: "static".into(),
+            detail: None,
+        }),
+        tcp: Some(TcpStats {
+            rtt_us: 23_456,
+            ..TcpStats::default()
+        }),
         end: None,
     }
 }
 
 fn page(n: u32, ts: i64, node: &str, ip: &str, path: &str) -> Record {
-    request(n, ts, node, ip, CHROME, path, None, 200, "text/html; charset=utf-8", Some("document"))
+    request(
+        n,
+        ts,
+        node,
+        ip,
+        CHROME,
+        path,
+        None,
+        200,
+        "text/html; charset=utf-8",
+        Some("document"),
+    )
 }
 
 fn connection(n: u32, ts: i64, node: &str) -> Record {
@@ -71,7 +122,15 @@ fn connection(n: u32, ts: i64, node: &str) -> Record {
         id: id(n),
         node: node.into(),
         ts,
-        conn: Conn { id: format!("c-{n}"), ip: "203.0.113.50".into(), port: 1234, local_ip: "198.51.100.1".into(), local_port: 443, accepted_ts: ts, seq: 0 },
+        conn: Conn {
+            id: format!("c-{n}"),
+            ip: "203.0.113.50".into(),
+            port: 1234,
+            local_ip: "198.51.100.1".into(),
+            local_port: 443,
+            accepted_ts: ts,
+            seq: 0,
+        },
         syn: None,
         tls: None,
         h2: None,
@@ -79,14 +138,23 @@ fn connection(n: u32, ts: i64, node: &str) -> Record {
         resp: None,
         route: None,
         tcp: None,
-        end: Some(ConnEnd { outcome: "not_tls".into(), duration_us: 10, bytes_in: 3, error: None, first_bytes: Some("474554".into()) }),
+        end: Some(ConnEnd {
+            outcome: "not_tls".into(),
+            duration_us: 10,
+            bytes_in: 3,
+            error: None,
+            first_bytes: Some("474554".into()),
+        }),
     }
 }
 
 fn key(ts: i64, node: &str, tag: &str) -> String {
     let day = derive::day_of(ts);
     let hh = ts.div_euclid(3_600_000_000).rem_euclid(24);
-    format!("records/v1/dt={day}/hh={hh:02}/{node}-{}-{tag}.ndjson.zst", ts / 1000)
+    format!(
+        "records/v1/dt={day}/hh={hh:02}/{node}-{}-{tag}.ndjson.zst",
+        ts / 1000
+    )
 }
 
 fn compress(lines: &str) -> Vec<u8> {
@@ -102,7 +170,10 @@ async fn put(store: &InMemory, key: &str, data: Vec<u8>) {
 }
 
 async fn open(store: Arc<InMemory>, dir: &std::path::Path) -> Analysis {
-    let options = AnalysisOptions { geo_dir: Some(dir.join("no-geo")), ..AnalysisOptions::new(dir.join("db/analysis.sqlite3")) };
+    let options = AnalysisOptions {
+        geo_dir: Some(dir.join("no-geo")),
+        ..AnalysisOptions::new(dir.join("db/analysis.sqlite3"))
+    };
     Analysis::open(store, options).await.unwrap()
 }
 
@@ -117,20 +188,71 @@ async fn ingests_requests_and_connections_from_two_nodes() {
     let t = base_ts();
     let a = vec![
         page(1, t, "ash", "73.1.1.1", "/"),
-        request(2, t + 1_000_000, "ash", "73.1.1.1", CHROME, "/site.css", None, 304, "text/css", Some("style")),
+        request(
+            2,
+            t + 1_000_000,
+            "ash",
+            "73.1.1.1",
+            CHROME,
+            "/site.css",
+            None,
+            304,
+            "text/css",
+            Some("style"),
+        ),
         connection(3, t + 2_000_000, "ash"),
     ];
-    let b = [page(4, t + 500_000, "fra", "73.1.1.1", "/about/"),
-        request(5, t + 600_000, "fra", "66.249.66.1", "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)", "/", None, 200, "text/html", None),
-        request(6, t + 700_000, "fra", "5.5.5.5", "curl/8.0", "/wp-login.php", None, 404, "text/html", None),
-        request(7, t + 800_000, "fra", "73.2.2.2", CHROME, "/", Some("utm_source=news&utm_campaign=launch%20day"), 200, "text/html", Some("document"))];
+    let b = [
+        page(4, t + 500_000, "fra", "73.1.1.1", "/about/"),
+        request(
+            5,
+            t + 600_000,
+            "fra",
+            "66.249.66.1",
+            "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)",
+            "/",
+            None,
+            200,
+            "text/html",
+            None,
+        ),
+        request(
+            6,
+            t + 700_000,
+            "fra",
+            "5.5.5.5",
+            "curl/8.0",
+            "/wp-login.php",
+            None,
+            404,
+            "text/html",
+            None,
+        ),
+        request(
+            7,
+            t + 800_000,
+            "fra",
+            "73.2.2.2",
+            CHROME,
+            "/",
+            Some("utm_source=news&utm_campaign=launch%20day"),
+            200,
+            "text/html",
+            Some("document"),
+        ),
+    ];
     // Object b carries a duplicate of a record already in a, and one corrupt line.
     let mut b_text: String = b.iter().map(Record::to_line).collect();
     b_text.push_str("{\"this is\": not a record\n");
     b_text.push_str(&a[0].to_line());
     put(&store, &key(t, "ash", "aaaa"), batch(&a)).await;
     put(&store, &key(t + 1, "fra", "bbbb"), compress(&b_text)).await;
-    put(&store, &key(t + 2, "fra", "cccc"), b"definitely not zstd".to_vec()).await;
+    put(
+        &store,
+        &key(t + 2, "fra", "cccc"),
+        b"definitely not zstd".to_vec(),
+    )
+    .await;
     put(&store, "records/v1/README", b"ignored".to_vec()).await;
 
     let analysis = open(store.clone(), dir.path()).await;
@@ -178,7 +300,10 @@ async fn ingests_requests_and_connections_from_two_nodes() {
     assert_eq!(row.2.as_deref(), Some("www.google.com"));
     assert_eq!(row.3.as_deref(), Some("search"));
     assert_eq!(row.4, "human");
-    assert_eq!((row.5.as_deref(), row.6.as_deref(), row.7.as_str()), (Some("Chrome"), Some("macOS"), "desktop"));
+    assert_eq!(
+        (row.5.as_deref(), row.6.as_deref(), row.7.as_str()),
+        (Some("Chrome"), Some("macOS"), "desktop")
+    );
     assert_eq!(row.8.as_deref(), Some("text/html"));
     assert_eq!(row.9.as_deref(), Some("Linux"));
     assert_eq!(row.10, Some(23_456));
@@ -187,10 +312,21 @@ async fn ingests_requests_and_connections_from_two_nodes() {
     assert_eq!(row.13.as_deref(), Some("unknown"));
     assert_eq!(Record::from_line(&row.14).unwrap(), a[0]);
 
-    let css: (String, i64) = conn.query_row("SELECT kind, conditional FROM requests WHERE id = ?1", [id(2)], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+    let css: (String, i64) = conn
+        .query_row(
+            "SELECT kind, conditional FROM requests WHERE id = ?1",
+            [id(2)],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
     assert_eq!(css, ("asset".to_string(), 1));
-    let utm: (String, String, Option<String>) =
-        conn.query_row("SELECT utm_source, utm_campaign, utm_medium FROM requests WHERE id = ?1", [id(7)], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap();
+    let utm: (String, String, Option<String>) = conn
+        .query_row(
+            "SELECT utm_source, utm_campaign, utm_medium FROM requests WHERE id = ?1",
+            [id(7)],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap();
     assert_eq!(utm, ("news".to_string(), "launch day".to_string(), None));
     let agents: Vec<(String, Option<String>)> = conn
         .prepare("SELECT agent_class, agent_name FROM requests WHERE id IN (?1, ?2) ORDER BY id")
@@ -199,9 +335,20 @@ async fn ingests_requests_and_connections_from_two_nodes() {
         .unwrap()
         .collect::<Result<_, _>>()
         .unwrap();
-    assert_eq!(agents, vec![("bot".into(), Some("Googlebot".into())), ("probe".into(), Some("curl".into()))]);
-    let c: (String, String, Option<String>) =
-        conn.query_row("SELECT outcome, first_bytes, country FROM connections", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap();
+    assert_eq!(
+        agents,
+        vec![
+            ("bot".into(), Some("Googlebot".into())),
+            ("probe".into(), Some("curl".into()))
+        ]
+    );
+    let c: (String, String, Option<String>) = conn
+        .query_row(
+            "SELECT outcome, first_bytes, country FROM connections",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap();
     assert_eq!(c, ("not_tls".to_string(), "474554".to_string(), None));
 
     // One person on 73.1.1.1 across two nodes is one visit: two pages and a stylesheet.
@@ -212,11 +359,36 @@ async fn ingests_requests_and_connections_from_two_nodes() {
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)),
         )
         .unwrap();
-    assert_eq!(v, (3, 2, "/".into(), "/about/".into(), 1, "human".into(), "www.google.com".into()));
+    assert_eq!(
+        v,
+        (
+            3,
+            2,
+            "/".into(),
+            "/about/".into(),
+            1,
+            "human".into(),
+            "www.google.com".into()
+        )
+    );
     assert_eq!(count(&conn, "SELECT count(*) FROM visits"), 4);
-    assert_eq!(count(&conn, "SELECT agent_class = 'probe' FROM visits WHERE ip = '5.5.5.5'"), 1);
-    assert_eq!(count(&conn, "SELECT count(*) FROM requests WHERE visit_id IS NULL"), 0);
-    let wal: String = conn.query_row("PRAGMA journal_mode", [], |r| r.get(0)).unwrap();
+    assert_eq!(
+        count(
+            &conn,
+            "SELECT agent_class = 'probe' FROM visits WHERE ip = '5.5.5.5'"
+        ),
+        1
+    );
+    assert_eq!(
+        count(
+            &conn,
+            "SELECT count(*) FROM requests WHERE visit_id IS NULL"
+        ),
+        0
+    );
+    let wal: String = conn
+        .query_row("PRAGMA journal_mode", [], |r| r.get(0))
+        .unwrap();
     assert_eq!(wal, "wal");
 }
 
@@ -225,7 +397,9 @@ async fn re_ingest_is_idempotent() {
     let dir = tempfile::tempdir().unwrap();
     let store = Arc::new(InMemory::new());
     let t = base_ts();
-    let recs: Vec<Record> = (0..10).map(|i| page(i, t + i64::from(i) * MIN, "ash", "73.1.1.1", "/")).collect();
+    let recs: Vec<Record> = (0..10)
+        .map(|i| page(i, t + i64::from(i) * MIN, "ash", "73.1.1.1", "/"))
+        .collect();
     put(&store, &key(t, "ash", "a"), batch(&recs[..5])).await;
     put(&store, &key(t + 1, "ash", "b"), batch(&recs[5..])).await;
     let analysis = open(store.clone(), dir.path()).await;
@@ -257,7 +431,18 @@ async fn visits_tolerate_out_of_order_batches() {
         page(2, t + 20 * MIN, "fra", ip, "/two/"),
         page(3, t + 45 * MIN, "ash", ip, "/three/"),
         page(4, t + 80 * MIN, "ash", ip, "/four/"),
-        request(5, t - 2 * MIN, "fra", ip, CHROME, "/x.css", None, 200, "text/css", Some("style")),
+        request(
+            5,
+            t - 2 * MIN,
+            "fra",
+            ip,
+            CHROME,
+            "/x.css",
+            None,
+            200,
+            "text/css",
+            Some("style"),
+        ),
     ];
     let in_order = {
         let dir = tempfile::tempdir().unwrap();
@@ -279,16 +464,39 @@ async fn visits_tolerate_out_of_order_batches() {
     // The same requests, the bridging ones arriving last from the other node.
     let dir = tempfile::tempdir().unwrap();
     let store = Arc::new(InMemory::new());
-    put(&store, &key(t, "ash", "1"), batch(&[all[0].clone(), all[2].clone(), all[3].clone()])).await;
+    put(
+        &store,
+        &key(t, "ash", "1"),
+        batch(&[all[0].clone(), all[2].clone(), all[3].clone()]),
+    )
+    .await;
     let analysis = open(store.clone(), dir.path()).await;
     analysis.ingest_once().await.unwrap();
     let conn = Connection::open(analysis.db_path()).unwrap();
-    assert_eq!(ingest::tests::visits(&conn).len(), 3, "0 and 45 minutes are apart until 20 arrives");
-    put(&store, &key(t + 1, "fra", "2"), batch(&[all[1].clone(), all[4].clone()])).await;
+    assert_eq!(
+        ingest::tests::visits(&conn).len(),
+        3,
+        "0 and 45 minutes are apart until 20 arrives"
+    );
+    put(
+        &store,
+        &key(t + 1, "fra", "2"),
+        batch(&[all[1].clone(), all[4].clone()]),
+    )
+    .await;
     analysis.ingest_once().await.unwrap();
     assert_eq!(ingest::tests::visits(&conn), in_order);
-    assert_eq!(count(&conn, "SELECT count(DISTINCT visit_id) FROM requests"), 2);
-    assert_eq!(count(&conn, "SELECT count(*) FROM requests r LEFT JOIN visits v ON v.id = r.visit_id WHERE v.id IS NULL"), 0);
+    assert_eq!(
+        count(&conn, "SELECT count(DISTINCT visit_id) FROM requests"),
+        2
+    );
+    assert_eq!(
+        count(
+            &conn,
+            "SELECT count(*) FROM requests r LEFT JOIN visits v ON v.id = r.visit_id WHERE v.id IS NULL"
+        ),
+        0
+    );
 }
 
 #[tokio::test]
@@ -297,12 +505,27 @@ async fn first_pass_finds_older_days_and_later_passes_list_recent_ones() {
     let store = Arc::new(InMemory::new());
     let t = base_ts();
     let old = t - 3 * 86_400_000_000;
-    put(&store, &key(old, "ash", "old"), batch(&[page(1, old, "ash", "1.1.1.1", "/")])).await;
-    put(&store, &key(t, "ash", "new"), batch(&[page(2, t, "ash", "1.1.1.1", "/")])).await;
+    put(
+        &store,
+        &key(old, "ash", "old"),
+        batch(&[page(1, old, "ash", "1.1.1.1", "/")]),
+    )
+    .await;
+    put(
+        &store,
+        &key(t, "ash", "new"),
+        batch(&[page(2, t, "ash", "1.1.1.1", "/")]),
+    )
+    .await;
     let analysis = open(store.clone(), dir.path()).await;
     let first = analysis.ingest_once().await.unwrap();
     assert_eq!((first.days_listed, first.objects), (2, 2));
-    put(&store, &key(t + 5, "fra", "later"), batch(&[page(3, t + MIN, "fra", "1.1.1.1", "/")])).await;
+    put(
+        &store,
+        &key(t + 5, "fra", "later"),
+        batch(&[page(3, t + MIN, "fra", "1.1.1.1", "/")]),
+    )
+    .await;
     let second = analysis.ingest_once().await.unwrap();
     assert_eq!((second.days_listed, second.objects), (2, 1));
 }
@@ -312,9 +535,19 @@ async fn background_loop_ingests_and_shuts_down() {
     let dir = tempfile::tempdir().unwrap();
     let store = Arc::new(InMemory::new());
     let t = base_ts();
-    put(&store, &key(t, "ash", "a"), batch(&[page(1, t, "ash", "1.1.1.1", "/")])).await;
-    let options = AnalysisOptions { poll: std::time::Duration::from_millis(20), ..AnalysisOptions::new(dir.path().join("a.sqlite3")) };
-    let analysis = Analysis::start(store.clone() as Arc<dyn ObjectStore>, options).await.unwrap();
+    put(
+        &store,
+        &key(t, "ash", "a"),
+        batch(&[page(1, t, "ash", "1.1.1.1", "/")]),
+    )
+    .await;
+    let options = AnalysisOptions {
+        poll: std::time::Duration::from_millis(20),
+        ..AnalysisOptions::new(dir.path().join("a.sqlite3"))
+    };
+    let analysis = Analysis::start(store.clone() as Arc<dyn ObjectStore>, options)
+        .await
+        .unwrap();
     for _ in 0..200 {
         if analysis.status().records == 1 {
             break;
@@ -325,15 +558,27 @@ async fn background_loop_ingests_and_shuts_down() {
     analysis.shutdown().await;
     // A reopened database remembers what it ingested.
     let reopened = open(store, dir.path()).await;
-    assert_eq!(reopened.status().objects_ingested, 0, "different path, fresh database");
+    assert_eq!(
+        reopened.status().objects_ingested,
+        0,
+        "different path, fresh database"
+    );
     let options = AnalysisOptions::new(dir.path().join("a.sqlite3"));
-    let same = Analysis::open(Arc::new(InMemory::new()), options).await.unwrap();
+    let same = Analysis::open(Arc::new(InMemory::new()), options)
+        .await
+        .unwrap();
     assert_eq!(same.status().objects_ingested, 1);
 }
 
 #[test]
 fn batch_key_times() {
-    assert_eq!(key_millis("records/v1/dt=2026-12-11/hh=03/ash-1796000000123-9f2c.ndjson.zst"), Some(1_796_000_000_123));
-    assert_eq!(key_millis("records/v1/dt=2026-12-11/hh=03/node-with-dashes-1796000000123-9f2c.ndjson.zst"), Some(1_796_000_000_123));
+    assert_eq!(
+        key_millis("records/v1/dt=2026-12-11/hh=03/ash-1796000000123-9f2c.ndjson.zst"),
+        Some(1_796_000_000_123)
+    );
+    assert_eq!(
+        key_millis("records/v1/dt=2026-12-11/hh=03/node-with-dashes-1796000000123-9f2c.ndjson.zst"),
+        Some(1_796_000_000_123)
+    );
     assert_eq!(key_millis("records/v1/README"), None);
 }

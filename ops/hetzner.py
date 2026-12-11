@@ -9,7 +9,7 @@ Commands:
   locations                         location names and cities
   ensure-ssh-key NAME PUBKEY_FILE   upload a public key unless one with that name exists
   ensure-firewall NAME              TCP 22/80/443 and UDP 443 in from anywhere (IPv4 and IPv6)
-  create-server NAME --type T --location L --ssh-key K --firewall F --user-data FILE
+  create-server NAME --type T --location L --ssh-key K [--ssh-key K2] --firewall F --user-data FILE
   list                              servers with status and addresses
   delete-server NAME --yes          delete a server
 """
@@ -200,14 +200,15 @@ def cmd_create_server(args):
     firewall = find_one("/firewalls", "firewalls", args.firewall)
     if firewall is None:
         raise SystemExit(f"hetzner: no firewall named {args.firewall}; run ensure-firewall first")
-    if find_one("/ssh_keys", "ssh_keys", args.ssh_key) is None:
-        raise SystemExit(f"hetzner: no ssh key named {args.ssh_key}; run ensure-ssh-key first")
+    for key in args.ssh_key:
+        if find_one("/ssh_keys", "ssh_keys", key) is None:
+            raise SystemExit(f"hetzner: no ssh key named {key}; run ensure-ssh-key first")
     body = {
         "name": args.name,
         "server_type": args.type,
         "location": args.location,
         "image": args.image,
-        "ssh_keys": [args.ssh_key],
+        "ssh_keys": args.ssh_key,
         "firewalls": [{"firewall": firewall["id"]}],
         "user_data": user_data,
         "public_net": {"enable_ipv4": True, "enable_ipv6": True},
@@ -273,7 +274,12 @@ def main() -> int:
     p.add_argument("--type", required=True, help="server type, e.g. cpx11")
     p.add_argument("--location", required=True, help="location name, e.g. ash")
     p.add_argument("--image", default="ubuntu-24.04")
-    p.add_argument("--ssh-key", required=True, help="name of an SSH key in the project")
+    p.add_argument(
+        "--ssh-key",
+        required=True,
+        action="append",
+        help="name of an SSH key in the project; repeat for several",
+    )
     p.add_argument("--firewall", required=True, help="name of a firewall in the project")
     p.add_argument("--user-data", required=True, help="cloud-init file from render-cloud-init.py")
     p.set_defaults(func=cmd_create_server)

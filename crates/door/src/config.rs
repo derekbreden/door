@@ -217,14 +217,18 @@ impl Config {
         Ok(config)
     }
 
+    /// This machine's name: `DOOR_NODE`, else `node` in the configuration, else the system
+    /// hostname, which first boot sets to the machine's name.
     pub fn node_name(&self) -> anyhow::Result<String> {
         let name = std::env::var("DOOR_NODE")
             .ok()
-            .or_else(|| self.node.clone());
+            .filter(|name| !name.trim().is_empty())
+            .or_else(|| self.node.clone())
+            .or_else(system_hostname);
         match name {
-            Some(name) if is_label(&name) => Ok(name),
+            Some(name) if is_label(name.trim()) => Ok(name.trim().to_string()),
             Some(name) => bail!("node name {name:?} must be lowercase letters, digits and dashes"),
-            None => bail!("no node name: set `node` in the config or DOOR_NODE in the environment"),
+            None => bail!("no node name: set DOOR_NODE, or `node` in the configuration"),
         }
     }
 
@@ -286,6 +290,12 @@ impl Config {
         }
         Ok(())
     }
+}
+
+fn system_hostname() -> Option<String> {
+    let text = std::fs::read_to_string("/etc/hostname").ok()?;
+    let name = text.trim().split('.').next()?.to_ascii_lowercase();
+    if name.is_empty() { None } else { Some(name) }
 }
 
 fn is_label(name: &str) -> bool {

@@ -8,7 +8,9 @@ use rusqlite::types::Value;
 use rusqlite::{Connection, OptionalExtension, Transaction, params, params_from_iter};
 
 use crate::agent::{self, classify_agent, classify_user_agent};
-use crate::derive::{bare_content_type, day_of, os_guess, query_param, referer_kind, request_kind, url_host};
+use crate::derive::{
+    bare_content_type, day_of, os_guess, query_param, referer_kind, request_kind, url_host,
+};
 use crate::geo::{GEO_ATTRIBUTION, Geo};
 use crate::ua::parse_user_agent;
 use crate::{AnalysisError, SCHEMA};
@@ -86,12 +88,24 @@ pub(crate) fn decode_object(data: &[u8]) -> (Vec<(Record, String)>, u64) {
 }
 
 /// Writes every record of one batch object and marks the object ingested, in one transaction.
-pub(crate) fn ingest_object(conn: &mut Connection, geo: &Geo, key: &str, data: &[u8], now_us: i64) -> Result<ObjectResult, AnalysisError> {
+pub(crate) fn ingest_object(
+    conn: &mut Connection,
+    geo: &Geo,
+    key: &str,
+    data: &[u8],
+    now_us: i64,
+) -> Result<ObjectResult, AnalysisError> {
     let (records, bad_lines) = decode_object(data);
     let tx = conn.transaction()?;
-    let mut result = ObjectResult { bad_lines, ..ObjectResult::default() };
+    let mut result = ObjectResult {
+        bad_lines,
+        ..ObjectResult::default()
+    };
     for (record, raw) in &records {
         result.records += 1;
+        if is_own_traffic(record) {
+            continue;
+        }
         let inserted = match record.kind {
             Kind::Request => {
                 let fresh = insert_request(&tx, geo, record, raw)?;
@@ -112,6 +126,16 @@ pub(crate) fn ingest_object(conn: &mut Connection, geo: &Geo, key: &str, data: &
     )?;
     tx.commit()?;
     Ok(result)
+}
+
+/// The server's own traffic: the owner reading the analysis site, machines checking each
+/// other's health, and certificate authorities validating a name. It stays in the record
+/// files and is left out of the visitor database.
+fn is_own_traffic(record: &Record) -> bool {
+    record
+        .route
+        .as_ref()
+        .is_some_and(|route| matches!(route.handler.as_str(), "analysis" | "health" | "acme"))
 }
 
 fn clamp(v: u64) -> i64 {
@@ -137,16 +161,29 @@ fn real(v: Option<f64>) -> Value {
     v.map_or(Value::Null, Value::Real)
 }
 
-fn insert_row(tx: &Transaction<'_>, table: &str, cols: &[(&str, Value)]) -> Result<bool, AnalysisError> {
+fn insert_row(
+    tx: &Transaction<'_>,
+    table: &str,
+    cols: &[(&str, Value)],
+) -> Result<bool, AnalysisError> {
     let names: Vec<&str> = cols.iter().map(|(n, _)| *n).collect();
     let marks: Vec<String> = (1..=cols.len()).map(|i| format!("?{i}")).collect();
-    let sql = format!("INSERT OR IGNORE INTO {table} ({}) VALUES ({})", names.join(", "), marks.join(", "));
+    let sql = format!(
+        "INSERT OR IGNORE INTO {table} ({}) VALUES ({})",
+        names.join(", "),
+        marks.join(", ")
+    );
     let mut stmt = tx.prepare_cached(&sql)?;
     let changed = stmt.execute(params_from_iter(cols.iter().map(|(_, v)| v)))?;
     Ok(changed > 0)
 }
 
-fn insert_request(tx: &Transaction<'_>, geo: &Geo, rec: &Record, raw: &str) -> Result<bool, AnalysisError> {
+fn insert_request(
+    tx: &Transaction<'_>,
+    geo: &Geo,
+    rec: &Record,
+    raw: &str,
+) -> Result<bool, AnalysisError> {
     let req = rec.req.clone().unwrap_or_default();
     let resp = rec.resp.as_ref();
     let ua = rec.header("user-agent");
@@ -155,25 +192,44 @@ fn insert_request(tx: &Transaction<'_>, geo: &Geo, rec: &Record, raw: &str) -> R
     let referer_host = referer.and_then(url_host);
     let status = resp.map(|r| r.status).unwrap_or(0);
     let content_type = resp
-        .and_then(|r| r.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("content-type")))
+        .and_then(|r| {
+            r.headers
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case("content-type"))
+        })
         .and_then(|(_, v)| bare_content_type(v));
     let dest = rec.header("sec-fetch-dest");
     let kind = if resp.is_some() {
-        request_kind(status, &req.method, &req.path, content_type.as_deref(), dest)
+        request_kind(
+            status,
+            &req.method,
+            &req.path,
+            content_type.as_deref(),
+            dest,
+        )
     } else {
         "other"
     };
-    let agent = classify_agent(ua, &req.method, &req.path);
+    let mut agent = classify_agent(ua, &req.method, &req.path);
+    // A request for a hostname this server does not answer for is not a visit to any site,
+    // whatever browser it claims to be: it is something walking the address space.
+    if rec.route.as_ref().is_some_and(|route| route.site == "none")
+        && matches!(agent.class, "human" | "unknown")
+    {
+        agent.class = "probe";
+    }
     let platform = rec.header("sec-ch-ua-platform");
     let mobile = rec.header("sec-ch-ua-mobile");
     let brands = rec.header("sec-ch-ua");
     let mut info = parse_user_agent(ua.unwrap_or(""), platform, mobile);
-    if info.browser.as_deref() == Some("Chrome") && brands.is_some_and(|b| b.contains("\"Brave\"")) {
+    if info.browser.as_deref() == Some("Chrome") && brands.is_some_and(|b| b.contains("\"Brave\""))
+    {
         info.browser = Some("Brave".into());
     }
     let location = geo.lookup(&rec.conn.ip);
     let query = req.query.as_deref();
-    let conditional = rec.header("if-none-match").is_some() || rec.header("if-modified-since").is_some();
+    let conditional =
+        rec.header("if-none-match").is_some() || rec.header("if-modified-since").is_some();
     let tls = rec.tls.as_ref();
     let hello = tls.and_then(|t| t.hello.as_ref());
     let syn = rec.syn.as_ref();
@@ -240,10 +296,16 @@ fn insert_request(tx: &Transaction<'_>, geo: &Geo, rec: &Record, raw: &str) -> R
         ("tls_version", text(tls.map(|t| t.version.as_str()))),
         ("tls_cipher", text(tls.map(|t| t.cipher.as_str()))),
         ("alpn", text(tls.and_then(|t| t.alpn.as_deref()))),
-        ("sni", text(tls.and_then(|t| t.sni.as_deref().or(hello.and_then(|h| h.sni.as_deref()))))),
+        (
+            "sni",
+            text(tls.and_then(|t| t.sni.as_deref().or(hello.and_then(|h| h.sni.as_deref())))),
+        ),
         ("ja3_hash", text(hello.map(|h| h.ja3_hash.as_str()))),
         ("ja4", text(hello.map(|h| h.ja4.as_str()))),
-        ("h2_fingerprint", text(rec.h2.as_ref().map(|h| h.fingerprint.as_str()))),
+        (
+            "h2_fingerprint",
+            text(rec.h2.as_ref().map(|h| h.fingerprint.as_str())),
+        ),
         ("syn_ttl", int(syn.map(|s| i64::from(s.ttl)))),
         ("syn_window", int(syn.map(|s| i64::from(s.window)))),
         ("syn_mss", int(syn.and_then(|s| s.mss).map(i64::from))),
@@ -262,12 +324,21 @@ fn insert_request(tx: &Transaction<'_>, geo: &Geo, rec: &Record, raw: &str) -> R
         ("sec_ch_ua_platform", text(platform)),
         ("sec_ch_ua_mobile", text(mobile)),
         ("local_port", Value::Integer(i64::from(rec.conn.local_port))),
-        ("route_detail", text(route.and_then(|r| r.detail.as_deref()))),
+        (
+            "route_detail",
+            text(route.and_then(|r| r.detail.as_deref())),
+        ),
         ("tls_handshake_us", int(tls.map(|t| clamp(t.handshake_us)))),
         ("tls_ech", int(hello.map(|h| i64::from(h.ech)))),
         ("continent", owned(location.continent.clone())),
-        ("min_rtt_us", int(rec.tcp.as_ref().map(|t| i64::from(t.min_rtt_us)))),
-        ("total_retrans", int(rec.tcp.as_ref().map(|t| i64::from(t.total_retrans)))),
+        (
+            "min_rtt_us",
+            int(rec.tcp.as_ref().map(|t| i64::from(t.min_rtt_us))),
+        ),
+        (
+            "total_retrans",
+            int(rec.tcp.as_ref().map(|t| i64::from(t.total_retrans))),
+        ),
         ("syn_df", int(syn.map(|s| i64::from(s.df)))),
         ("syn_wscale", int(syn.and_then(|s| s.wscale).map(i64::from))),
     ];
@@ -304,7 +375,12 @@ fn insert_request(tx: &Transaction<'_>, geo: &Geo, rec: &Record, raw: &str) -> R
     Ok(true)
 }
 
-fn insert_connection(tx: &Transaction<'_>, geo: &Geo, rec: &Record, raw: &str) -> Result<bool, AnalysisError> {
+fn insert_connection(
+    tx: &Transaction<'_>,
+    geo: &Geo,
+    rec: &Record,
+    raw: &str,
+) -> Result<bool, AnalysisError> {
     let location = geo.lookup(&rec.conn.ip);
     let tls = rec.tls.as_ref();
     let hello = tls.and_then(|t| t.hello.as_ref());
@@ -319,7 +395,13 @@ fn insert_connection(tx: &Transaction<'_>, geo: &Geo, rec: &Record, raw: &str) -
         ("port", Value::Integer(i64::from(rec.conn.port))),
         ("local_port", Value::Integer(i64::from(rec.conn.local_port))),
         ("outcome", text(end.map(|e| e.outcome.as_str()))),
-        ("sni", text(tls.and_then(|t| t.sni.as_deref()).or(hello.and_then(|h| h.sni.as_deref())))),
+        (
+            "sni",
+            text(
+                tls.and_then(|t| t.sni.as_deref())
+                    .or(hello.and_then(|h| h.sni.as_deref())),
+            ),
+        ),
         ("ja4", text(hello.map(|h| h.ja4.as_str()))),
         ("bytes_in", int(end.map(|e| clamp(e.bytes_in)))),
         ("duration_us", int(end.map(|e| clamp(e.duration_us)))),
@@ -331,7 +413,10 @@ fn insert_connection(tx: &Transaction<'_>, geo: &Geo, rec: &Record, raw: &str) -
         ("city", owned(location.city)),
         ("network_kind", text(Some(location.network_kind))),
         ("error", text(end.and_then(|e| e.error.as_deref()))),
-        ("first_bytes", text(end.and_then(|e| e.first_bytes.as_deref()))),
+        (
+            "first_bytes",
+            text(end.and_then(|e| e.first_bytes.as_deref())),
+        ),
         ("ja3_hash", text(hello.map(|h| h.ja3_hash.as_str()))),
         ("syn_ttl", int(syn.map(|s| i64::from(s.ttl)))),
         ("syn_window", int(syn.map(|s| i64::from(s.window)))),
@@ -426,8 +511,18 @@ impl VisitAgg {
         let is_page = r.kind.as_deref() == Some("page");
         let had_pages = self.pages > 0;
         let first = self.requests == 0;
-        let take_entry = first || if is_page { !had_pages || self.entry_ts.is_none_or(|t| r.ts < t) } else { !had_pages && self.entry_ts.is_none_or(|t| r.ts < t) };
-        let take_exit = first || if is_page { !had_pages || self.exit_ts.is_none_or(|t| r.ts >= t) } else { !had_pages && self.exit_ts.is_none_or(|t| r.ts >= t) };
+        let take_entry = first
+            || if is_page {
+                !had_pages || self.entry_ts.is_none_or(|t| r.ts < t)
+            } else {
+                !had_pages && self.entry_ts.is_none_or(|t| r.ts < t)
+            };
+        let take_exit = first
+            || if is_page {
+                !had_pages || self.exit_ts.is_none_or(|t| r.ts >= t)
+            } else {
+                !had_pages && self.exit_ts.is_none_or(|t| r.ts >= t)
+            };
         if take_entry {
             self.entry_ts = Some(r.ts);
             self.entry_path = r.path.clone();
@@ -475,7 +570,10 @@ impl VisitAgg {
     /// went after attack paths is a probe.
     fn agent(&self) -> (&'static str, Option<String>) {
         let base = classify_user_agent(self.ua.as_deref().unwrap_or(""));
-        let generic = matches!(base.class, agent::HUMAN | agent::UNKNOWN | agent::TOOL | agent::BOT);
+        let generic = matches!(
+            base.class,
+            agent::HUMAN | agent::UNKNOWN | agent::TOOL | agent::BOT
+        );
         if self.probe_requests > 0 && generic {
             (agent::PROBE, base.name)
         } else {
@@ -587,7 +685,13 @@ fn attach_visit(tx: &Transaction<'_>, r: &VisitInput) -> Result<(), AnalysisErro
              ORDER BY started_ts, id",
         )?;
         let rows = stmt.query_map(
-            params![r.ip, r.site, r.ua, r.ts.saturating_sub(VISIT_GAP_US), r.ts.saturating_add(VISIT_GAP_US)],
+            params![
+                r.ip,
+                r.site,
+                r.ua,
+                r.ts.saturating_sub(VISIT_GAP_US),
+                r.ts.saturating_add(VISIT_GAP_US)
+            ],
             |row| row.get(0),
         )?;
         rows.collect::<Result<_, _>>()?
@@ -600,7 +704,10 @@ fn attach_visit(tx: &Transaction<'_>, r: &VisitInput) -> Result<(), AnalysisErro
         tx.execute("UPDATE requests SET visit_id = ?1 WHERE id = ?1", [&r.id])?;
         return Ok(());
     };
-    tx.execute("UPDATE requests SET visit_id = ?1 WHERE id = ?2", [survivor, &r.id])?;
+    tx.execute(
+        "UPDATE requests SET visit_id = ?1 WHERE id = ?2",
+        [survivor, &r.id],
+    )?;
     let others: Vec<&String> = ids.collect();
     if others.is_empty() {
         let mut agg = load_visit(tx, survivor)?.unwrap_or_else(|| VisitAgg::new(survivor, r));
@@ -608,7 +715,10 @@ fn attach_visit(tx: &Transaction<'_>, r: &VisitInput) -> Result<(), AnalysisErro
         return save_visit(tx, &agg);
     }
     for other in others {
-        tx.execute("UPDATE requests SET visit_id = ?1 WHERE visit_id = ?2", [survivor, other])?;
+        tx.execute(
+            "UPDATE requests SET visit_id = ?1 WHERE visit_id = ?2",
+            [survivor, other],
+        )?;
         tx.execute("DELETE FROM visits WHERE id = ?1", [other])?;
     }
     rebuild_visit(tx, survivor)
@@ -674,16 +784,26 @@ pub(crate) fn newest_ts(conn: &Connection) -> Result<Option<i64>, AnalysisError>
 
 /// (objects ingested, records in them)
 pub(crate) fn ingested_totals(conn: &Connection) -> Result<(u64, u64), AnalysisError> {
-    let (objects, records): (i64, i64) =
-        conn.query_row("SELECT count(*), coalesce(sum(records), 0) FROM ingested_objects", [], |r| Ok((r.get(0)?, r.get(1)?)))?;
-    Ok((u64::try_from(objects).unwrap_or(0), u64::try_from(records).unwrap_or(0)))
+    let (objects, records): (i64, i64) = conn.query_row(
+        "SELECT count(*), coalesce(sum(records), 0) FROM ingested_objects",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    Ok((
+        u64::try_from(objects).unwrap_or(0),
+        u64::try_from(records).unwrap_or(0),
+    ))
 }
 
 /// Keys already ingested that start with `prefix`.
-pub(crate) fn ingested_keys(conn: &Connection, prefix: &str) -> Result<std::collections::HashSet<String>, AnalysisError> {
+pub(crate) fn ingested_keys(
+    conn: &Connection,
+    prefix: &str,
+) -> Result<std::collections::HashSet<String>, AnalysisError> {
     // Keys are ASCII, so every key starting with the prefix sorts between it and prefix + U+FFFF.
     let upper = format!("{prefix}\u{ffff}");
-    let mut stmt = conn.prepare_cached("SELECT key FROM ingested_objects WHERE key >= ?1 AND key < ?2")?;
+    let mut stmt =
+        conn.prepare_cached("SELECT key FROM ingested_objects WHERE key >= ?1 AND key < ?2")?;
     let rows = stmt.query_map(params![prefix, upper], |r| r.get::<_, String>(0))?;
     Ok(rows.collect::<Result<_, _>>()?)
 }
@@ -693,7 +813,18 @@ pub(crate) mod tests {
     use super::*;
 
     /// site, ip, started, last, requests, pages, entry, exit, agent class, loaded assets
-    pub(crate) type VisitRow = (String, String, i64, i64, i64, i64, Option<String>, Option<String>, Option<String>, i64);
+    pub(crate) type VisitRow = (
+        String,
+        String,
+        i64,
+        i64,
+        i64,
+        i64,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        i64,
+    );
 
     pub(crate) fn visits(conn: &Connection) -> Vec<VisitRow> {
         let mut stmt = conn
@@ -703,7 +834,18 @@ pub(crate) mod tests {
             )
             .unwrap();
         stmt.query_map([], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?))
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+                r.get(6)?,
+                r.get(7)?,
+                r.get(8)?,
+                r.get(9)?,
+            ))
         })
         .unwrap()
         .collect::<Result<_, _>>()
@@ -719,7 +861,12 @@ pub(crate) mod tests {
             path: Some(path.into()),
             ..VisitInput::default()
         };
-        let reqs = [mk("a", 10, "asset", "/a.css"), mk("b", 20, "page", "/"), mk("c", 30, "page", "/two"), mk("d", 40, "asset", "/b.png")];
+        let reqs = [
+            mk("a", 10, "asset", "/a.css"),
+            mk("b", 20, "page", "/"),
+            mk("c", 30, "page", "/two"),
+            mk("d", 40, "asset", "/b.png"),
+        ];
         let mut in_order = VisitAgg::new("v", &reqs[0]);
         for r in &reqs {
             in_order.add(r);

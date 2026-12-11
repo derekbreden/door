@@ -26,7 +26,10 @@ use rusqlite::Connection;
 
 pub use agent::{AgentClass, classify_agent, classify_user_agent, is_probe_path};
 pub use derive::{os_guess, referer_kind, request_kind};
-pub use geo::{ASN_FILE, CITY_FILE, GEO_ATTRIBUTION, GEO_ATTRIBUTION_URL, GeoInfo, ensure_geo_files, network_kind};
+pub use geo::{
+    ASN_FILE, CITY_FILE, GEO_ATTRIBUTION, GEO_ATTRIBUTION_URL, GeoInfo, ensure_geo_files,
+    network_kind,
+};
 pub use ingest::VISIT_GAP_US;
 pub use ua::{UaInfo, parse_user_agent};
 
@@ -62,7 +65,12 @@ pub struct AnalysisOptions {
 
 impl AnalysisOptions {
     pub fn new(db_path: impl Into<PathBuf>) -> AnalysisOptions {
-        AnalysisOptions { db_path: db_path.into(), prefix: "records/v1".into(), poll: Duration::from_secs(15), geo_dir: None }
+        AnalysisOptions {
+            db_path: db_path.into(),
+            prefix: "records/v1".into(),
+            poll: Duration::from_secs(15),
+            geo_dir: None,
+        }
     }
 }
 
@@ -120,7 +128,10 @@ pub struct Analysis {
 
 impl Analysis {
     /// Opens (creating if needed) the database and starts the background ingest loop.
-    pub async fn start(store: Arc<dyn ObjectStore>, options: AnalysisOptions) -> Result<Arc<Analysis>, AnalysisError> {
+    pub async fn start(
+        store: Arc<dyn ObjectStore>,
+        options: AnalysisOptions,
+    ) -> Result<Arc<Analysis>, AnalysisError> {
         let analysis = Analysis::open(store, options).await?;
         let inner = analysis.inner.clone();
         let mut stop_rx = inner.stop_tx.subscribe();
@@ -145,7 +156,10 @@ impl Analysis {
     }
 
     /// Opens the database without starting the loop; [`Analysis::ingest_once`] drives it.
-    pub async fn open(store: Arc<dyn ObjectStore>, options: AnalysisOptions) -> Result<Analysis, AnalysisError> {
+    pub async fn open(
+        store: Arc<dyn ObjectStore>,
+        options: AnalysisOptions,
+    ) -> Result<Analysis, AnalysisError> {
         let db_path = options.db_path.clone();
         let geo_dir = options.geo_dir.clone();
         let (writer, status) = tokio::task::spawn_blocking(move || -> Result<_, AnalysisError> {
@@ -153,7 +167,15 @@ impl Analysis {
             let (objects_ingested, records) = ingest::ingested_totals(&conn)?;
             let newest_record_ts = ingest::newest_ts(&conn)?;
             let geo = Geo::open_dir(geo_dir.as_deref());
-            Ok((Writer { conn, geo }, Status { objects_ingested, records, newest_record_ts, ..Status::default() }))
+            Ok((
+                Writer { conn, geo },
+                Status {
+                    objects_ingested,
+                    records,
+                    newest_record_ts,
+                    ..Status::default()
+                },
+            ))
         })
         .await
         .map_err(|e| AnalysisError::Task(e.to_string()))??;
@@ -177,7 +199,11 @@ impl Analysis {
     }
 
     pub fn status(&self) -> Status {
-        self.inner.status.lock().map(|s| s.clone()).unwrap_or_default()
+        self.inner
+            .status
+            .lock()
+            .map(|s| s.clone())
+            .unwrap_or_default()
     }
 
     /// One pass over the store: lists the recent days and ingests every object not yet ingested,
@@ -204,7 +230,9 @@ impl Inner {
     ) -> Result<T, AnalysisError> {
         let writer = self.writer.clone();
         tokio::task::spawn_blocking(move || {
-            let mut guard = writer.lock().map_err(|_| AnalysisError::Task("writer lock poisoned".into()))?;
+            let mut guard = writer
+                .lock()
+                .map_err(|_| AnalysisError::Task("writer lock poisoned".into()))?;
             f(&mut guard)
         })
         .await
@@ -215,7 +243,12 @@ impl Inner {
         let _pass = self.pass.lock().await;
         let result = self.pass_inner().await;
         let totals = self
-            .with_writer(|w| Ok((ingest::ingested_totals(&w.conn)?, ingest::newest_ts(&w.conn)?)))
+            .with_writer(|w| {
+                Ok((
+                    ingest::ingested_totals(&w.conn)?,
+                    ingest::newest_ts(&w.conn)?,
+                ))
+            })
             .await;
         if let Ok(mut status) = self.status.lock() {
             if let Ok(((objects, records), newest)) = totals {
@@ -225,7 +258,10 @@ impl Inner {
             }
             status.last_poll_ts = Some(door_record::now_micros());
             status.last_error = match &result {
-                Ok(report) if report.failed_objects > 0 => Some(format!("{} objects could not be fetched", report.failed_objects)),
+                Ok(report) if report.failed_objects > 0 => Some(format!(
+                    "{} objects could not be fetched",
+                    report.failed_objects
+                )),
                 Ok(_) => None,
                 Err(err) => Some(err.to_string()),
             };
@@ -248,11 +284,15 @@ impl Inner {
         let mut pending: Vec<(u64, String)> = Vec::new();
         for day in days {
             let day_prefix = format!("{prefix}/dt={day}/");
-            let listed: Vec<object_store::ObjectMeta> =
-                self.store.list(Some(&StorePath::from(day_prefix.as_str()))).try_collect().await?;
+            let listed: Vec<object_store::ObjectMeta> = self
+                .store
+                .list(Some(&StorePath::from(day_prefix.as_str())))
+                .try_collect()
+                .await?;
             let known = {
                 let day_prefix = day_prefix.clone();
-                self.with_writer(move |w| ingest::ingested_keys(&w.conn, &day_prefix)).await?
+                self.with_writer(move |w| ingest::ingested_keys(&w.conn, &day_prefix))
+                    .await?
             };
             for meta in listed {
                 let key = meta.location.to_string();
@@ -286,7 +326,13 @@ impl Inner {
             let result = self
                 .with_writer(move |w| {
                     let Writer { conn, geo } = w;
-                    ingest::ingest_object(conn, geo, &key_for_write, &bytes, door_record::now_micros())
+                    ingest::ingest_object(
+                        conn,
+                        geo,
+                        &key_for_write,
+                        &bytes,
+                        door_record::now_micros(),
+                    )
                 })
                 .await?;
             if result.bad_lines > 0 {
@@ -305,18 +351,32 @@ impl Inner {
     /// The UTC days to list: from the day before the newest record through today. With an
     /// empty database, or a newest record far from today, the `dt=` prefixes are discovered by
     /// listing one level of the store instead.
-    async fn days_to_list(&self, prefix: &str, newest: Option<i64>) -> Result<Vec<String>, AnalysisError> {
+    async fn days_to_list(
+        &self,
+        prefix: &str,
+        newest: Option<i64>,
+    ) -> Result<Vec<String>, AnalysisError> {
         let today = door_record::now_micros().div_euclid(86_400_000_000);
         let from = newest.map(|ts| ts.div_euclid(86_400_000_000) - 1);
         if let Some(from) = from
-            && (0..=7).contains(&(today - from)) {
-                return Ok((from..=today).map(|d| derive::day_of(d * 86_400_000_000)).collect());
-            }
-        let listed = self.store.list_with_delimiter(Some(&StorePath::from(prefix))).await?;
+            && (0..=7).contains(&(today - from))
+        {
+            return Ok((from..=today)
+                .map(|d| derive::day_of(d * 86_400_000_000))
+                .collect());
+        }
+        let listed = self
+            .store
+            .list_with_delimiter(Some(&StorePath::from(prefix)))
+            .await?;
         let mut days: Vec<String> = listed
             .common_prefixes
             .iter()
-            .filter_map(|p| p.filename().and_then(|f| f.strip_prefix("dt=")).map(str::to_string))
+            .filter_map(|p| {
+                p.filename()
+                    .and_then(|f| f.strip_prefix("dt="))
+                    .map(str::to_string)
+            })
             .filter(|day| match (derive::days_from_day(day), from) {
                 (Some(d), Some(from)) => d >= from,
                 (Some(_), None) => true,
