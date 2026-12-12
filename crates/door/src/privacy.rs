@@ -26,10 +26,24 @@ fn escape(text: &str) -> String {
     out
 }
 
-/// The page as HTML for the site answering on `host`. It loads nothing: no script, no
-/// stylesheet, no font, no image.
-pub fn html(host: &str) -> String {
+/// What the page says about the recorder ([`crate::hand`]) on a site whose pages load it.
+const HAND: &str = r#"
+<h2>How the pointer moved and the page was scrolled</h2>
+<p>Pages on this site load one small script from this site itself. While a page is open it notes how the pointer moved, how the page was scrolled and where it was clicked or tapped, each with its timing, and sends that to this server. Software that reads web pages rarely moves the way a hand does, so this is how the site's owner tells readers from machines. It is used for nothing else, and never to recognise a person.</p>
+<ul>
+<li>Nothing you type is recorded. The only keys noted are the ones that scroll a page, such as the space bar and the arrow keys, and never inside a form field.</li>
+<li>The size of the window is noted, and whether the browser itself says that software is driving it.</li>
+<li>The script stores nothing in your browser and sends nothing to anyone else.</li>
+<li>The recording is kept under the same scrambled mark as the rest of the visit, so it cannot be tied to your address or to another day.</li>
+</ul>
+"#;
+
+/// The page as HTML for the site answering on `host`; `hand` says whether that site's pages
+/// load the recorder. The page itself loads nothing: no script, no stylesheet, no font, no
+/// image.
+pub fn html(host: &str, hand: bool) -> String {
     let host = escape(host);
+    let hand = if hand { HAND } else { "" };
     format!(
         r#"<!doctype html>
 <html lang="en">
@@ -72,11 +86,11 @@ a{{color:LinkText}}
 <ul>
 <li>the time, and the page or file that was asked for;</li>
 <li>what your browser sent with the request, such as its name and version, its languages, and the page that linked you here if there was one;</li>
-<li>technical details of the connection, such as the encryption your browser offered and how long the answer took.</li>
+<li>technical details of the connection, such as the encryption your browser offered, how long the answer took and how long the connection stayed open.</li>
 </ul>
-
+{hand}
 <h2>No cookies, nothing that follows you</h2>
-<p>This server sets no cookies on this site and keeps nothing that could recognise you from one day to the next. It cannot tell that you came back.</p>
+<p>This server sets no cookies on this site, stores nothing in your browser and keeps no mark that lasts from one day to the next. It does not know that you came back.</p>
 
 <h2>Who sees the records</h2>
 <p>Only the person who runs this site. The records are kept on the server and in the storage service it uses. They are not sold, not passed to anyone else and not used for advertising. They show which pages are read, where readers come from, and which requests come from machines instead of people.</p>
@@ -92,8 +106,8 @@ a{{color:LinkText}}
     )
 }
 
-pub fn respond(host: &str) -> Response<Body> {
-    let mut response = Response::new(full(html(host)));
+pub fn respond(host: &str, hand: bool) -> Response<Body> {
+    let mut response = Response::new(full(html(host, hand)));
     *response.status_mut() = StatusCode::OK;
     let headers = response.headers_mut();
     headers.insert(
@@ -113,29 +127,41 @@ mod tests {
 
     #[test]
     fn the_page_names_the_site_and_loads_nothing() {
-        let page = html("books.example");
-        assert!(page.contains("<title>What books.example records</title>"));
-        assert!(page.contains("Your IP address is not kept"));
-        for load in [
-            "<script", "<link", "<img", "<iframe", "@import", "url(", " src=",
-        ] {
-            assert!(
-                !page.contains(load),
-                "the page must not load anything: {load}"
-            );
+        for hand in [false, true] {
+            let page = html("books.example", hand);
+            assert!(page.contains("<title>What books.example records</title>"));
+            assert!(page.contains("Your IP address is not kept"));
+            for load in [
+                "<script", "<link", "<img", "<iframe", "@import", "url(", " src=",
+            ] {
+                assert!(
+                    !page.contains(load),
+                    "the page must not load anything: {load}"
+                );
+            }
         }
     }
 
     #[test]
+    fn the_recorder_is_described_only_where_pages_load_it() {
+        let with = html("books.example", true);
+        assert!(with.contains("How the pointer moved and the page was scrolled"));
+        assert!(with.contains("Nothing you type is recorded"));
+        let without = html("books.example", false);
+        assert!(!without.contains("pointer"));
+        assert!(!without.contains("{hand}") && !with.contains("{hand}"));
+    }
+
+    #[test]
     fn a_host_cannot_inject_markup() {
-        let page = html("<script>alert(1)</script>\"'&");
+        let page = html("<script>alert(1)</script>\"'&", true);
         assert!(!page.contains("<script>"));
         assert!(page.contains("&lt;script&gt;alert(1)&lt;/script&gt;&quot;&#39;&amp;"));
     }
 
     #[test]
     fn it_is_answered_as_a_cacheable_html_page() {
-        let response = respond("books.example");
+        let response = respond("books.example", true);
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(
             response.headers().get(CONTENT_TYPE).unwrap(),

@@ -2,6 +2,7 @@
 //! serves a private analysis site over those records.
 
 mod config;
+mod hand;
 mod health;
 mod privacy;
 mod record;
@@ -226,8 +227,12 @@ async fn serve(config_path: Option<PathBuf>) -> anyhow::Result<()> {
     let mut cert_groups: Vec<Vec<String>> = Vec::new();
 
     for site in &config.sites {
+        let hand = site.source.is_some() && site.hand.unwrap_or(true);
         let handler = if let Some(source) = &site.source {
-            let mut options = door_sites::StaticOptions::default();
+            let mut options = door_sites::StaticOptions {
+                html_insert: hand.then(|| hand::TAG.to_string()),
+                ..door_sites::StaticOptions::default()
+            };
             if let Some(value) = &site.cache_html {
                 options.cache_control_html = value.clone();
             }
@@ -260,6 +265,7 @@ async fn serve(config_path: Option<PathBuf>) -> anyhow::Result<()> {
         let entry = Arc::new(SiteEntry {
             name: site.name.clone(),
             handler,
+            hand,
         });
         for host in &site.hosts {
             sites.insert(host.clone(), entry.clone());
@@ -273,6 +279,7 @@ async fn serve(config_path: Option<PathBuf>) -> anyhow::Result<()> {
             Arc::new(SiteEntry {
                 name: "node".to_string(),
                 handler: Handler::Node,
+                hand: false,
             }),
         );
         cert_groups.push(vec![node_host]);
@@ -320,6 +327,7 @@ async fn serve(config_path: Option<PathBuf>) -> anyhow::Result<()> {
             Arc::new(SiteEntry {
                 name: "analysis".to_string(),
                 handler: Handler::Analysis(auth.protect(ui)),
+                hand: false,
             }),
         );
         cert_groups.push(vec![section.host.clone()]);

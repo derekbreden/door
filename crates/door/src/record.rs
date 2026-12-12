@@ -82,6 +82,8 @@ pub struct ConnCtx {
     pub tap: Option<Arc<TapState>>,
     pub handle: ConnHandle,
     pub requests: AtomicU32,
+    /// Pieces of recordings posted on this connection.
+    pub hand_posts: AtomicU32,
     h2: OnceLock<Option<H2>>,
 }
 
@@ -112,6 +114,7 @@ impl ConnCtx {
             tap: None,
             handle,
             requests: AtomicU32::new(0),
+            hand_posts: AtomicU32::new(0),
             h2: OnceLock::new(),
         }
     }
@@ -139,8 +142,8 @@ impl ConnCtx {
             .clone()
     }
 
-    /// The record for a connection that ended without a single request. `visitor` is the
-    /// connection's stand-in, made by the caller from the full address.
+    /// The record of a connection's end. `visitor` is the connection's stand-in, made by the
+    /// caller from the full address.
     pub fn connection_record(
         &self,
         outcome: &str,
@@ -178,9 +181,11 @@ impl ConnCtx {
                 outcome: outcome.to_string(),
                 duration_us: self.accepted_at.elapsed().as_micros() as u64,
                 bytes_in,
+                requests: self.requests.load(Ordering::Relaxed),
                 error,
                 first_bytes,
             }),
+            hand: None,
         }
     }
 }
@@ -336,6 +341,8 @@ pub struct Pending {
     pub visitor: String,
     /// Set when the user agent named a crawler whose operator publishes its addresses.
     pub crawler: Option<Crawler>,
+    /// The piece of a recording this request posted.
+    pub hand: Option<String>,
 }
 
 /// A response body that writes the request's record when the body ends or is dropped.
@@ -422,6 +429,7 @@ impl RecordBody {
             route: Some(pending.route),
             tcp: ctx.handle.tcp_stats(),
             end: None,
+            hand: pending.hand,
         };
         pending.spool.push(&record);
     }

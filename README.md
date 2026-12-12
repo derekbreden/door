@@ -9,7 +9,7 @@ negotiated, the HTTP/2 preface, and how many bytes of each answer actually arriv
 
 ## What gets recorded
 
-One JSON record per request, and one per connection that never sent a request:
+One JSON record per request and one per connection, written when the connection ends:
 
 - **The first packet**: time-to-live, window, TCP options in order, and an operating-system
   guess from them.
@@ -23,9 +23,35 @@ One JSON record per request, and one per connection that never sent a request:
 - **Kernel counters** for the connection: round-trip time, retransmits, bytes acknowledged,
   delivery rate.
 - **Where it came from**: country, region, city, time zone and network owner.
+- **How long the connection stayed open**, and how many requests it carried.
+- **What the pointer and the page did**: each page loads one script from its own site that
+  posts how the pointer moved, where fingers touched, when the wheel turned and how the page
+  scrolled. A piece is kept exactly as it arrived, in the record of the request that posted
+  it. Nothing typed is recorded.
 
 Records are appended to disk, shipped to object storage in compressed batches every few
 seconds, and kept there. The analysis database is a cache rebuilt from those batches.
+
+## Who is a person
+
+A user agent is a line of text anyone can send, so it decides nothing here. Everything that
+says it is a browser is sorted by what it did:
+
+| It is | When |
+| --- | --- |
+| A person | A page of its visit recorded a hand: the pointer moved, a button or a scroll key was pressed, a finger touched, or the wheel turned |
+| A browser, no hand seen | It connects like the browser it names, or a page of it ran, and nothing above was recorded. A reader who looked and left, or software that never touched the page |
+| An automated browser | Its browser said software was driving it, or its pointer events were a script's |
+| A pretender | It connects like something else: Go's, Rust's or OpenSSL's hello under Chrome's name, or one browser engine under another's name |
+
+The page's script decides none of this. It sends what happened, and the analysis measures the
+recording and applies the bar (`door_analysis::hand::clears_bar`). The recordings are kept, so
+raising the bar and rebuilding the analysis database judges every past visit by the new bar.
+
+A connection is recognised as a browser engine's by what only that engine sends in its TLS
+hello and its HTTP/2 opening (`door_analysis::shape`), not by a list of known fingerprints, so
+a new browser version is still recognised. A handshake that took far longer than the
+connection's round trip came through a proxy or relay, and is marked so.
 
 ## A visitor's address is not kept
 
@@ -43,8 +69,9 @@ The same cut is applied to every other place an address could ride along: the ca
 packet, the addresses a proxy writes into forwarding headers, and the first bytes of a
 connection that was not TLS. The machine's log never names a client address.
 
-Every hosted site answers `/-/privacy` with a plain page saying this to its visitors. The server
-writes that page, so it describes what the server does.
+Every hosted site answers `/-/privacy` with a plain page saying this to its visitors, and
+what the page's script records. The server writes that page, so it describes what the server
+does.
 
 The cost: one visitor cannot be recognised across days, so a person who returns on another day
 is counted again. And once a connection has closed nobody can say which address it came from,

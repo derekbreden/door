@@ -1,8 +1,10 @@
 //! The record the server writes for every connection and every request it handles.
 //!
 //! One [`Record`] is one line of JSON. A `request` record carries the whole request and the
-//! answer; a `connection` record is written for a connection that closed without a request
-//! (a port scan, a failed handshake, a client that connected and left).
+//! answer. A `connection` record is written when a connection ends: for one that closed
+//! without a request (a port scan, a failed handshake, a client that connected and left) it
+//! is the only record there is, and for one that carried requests it says how long the
+//! connection stayed open.
 //!
 //! A record never holds a client's full address. It holds the block of addresses the client
 //! was in ([`Conn::net`]), a stand-in that only groups one day's requests ([`Record::visitor`]),
@@ -12,12 +14,13 @@
 #![forbid(unsafe_code)]
 
 pub mod address;
+pub mod hand;
 
 use serde::{Deserialize, Serialize};
 
 pub use address::net_of;
 
-pub const SCHEMA_VERSION: u16 = 2;
+pub const SCHEMA_VERSION: u16 = 3;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Record {
@@ -56,6 +59,10 @@ pub struct Record {
     pub tcp: Option<TcpStats>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub end: Option<ConnEnd>,
+    /// One piece of a page's recording of pointer movement and scrolling, exactly as the
+    /// page's recorder posted it. Only the request that posted it carries one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hand: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -287,19 +294,29 @@ pub struct TcpStats {
     pub delivery_rate: u64,
 }
 
-/// How a connection that never produced a request ended.
+/// How a connection ended.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ConnEnd {
-    /// `no_data`, `not_tls`, `hello_timeout`, `handshake_failed`, `handshake_timeout`,
-    /// `closed_before_request`, `http_error`.
+    /// Without a request: `no_data`, `not_tls`, `hello_incomplete`, `hello_timeout`,
+    /// `handshake_failed`, `handshake_timeout`, `closed_before_request`, `http_error`.
+    /// After requests: `closed`, `drained` (this server was stopping and asked the client to
+    /// finish) or `http_error`.
     pub outcome: String,
+    /// Microseconds from accepting the connection to its end.
     pub duration_us: u64,
     pub bytes_in: u64,
+    /// Requests the connection carried.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub requests: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
     /// First bytes the client sent when they were not a TLS hello, hex encoded (at most 64 bytes).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first_bytes: Option<String>,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 impl Record {
@@ -398,6 +415,7 @@ mod tests {
             }),
             tcp: None,
             end: None,
+            hand: None,
         }
     }
 

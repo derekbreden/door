@@ -36,7 +36,7 @@ struct Agent {
 }
 
 /// Sections in the order shown: (anchor, title, explanation, classes).
-const SECTIONS: [(&str, &str, &str, &[&str]); 8] = [
+const SECTIONS: [(&str, &str, &str, &[&str]); 10] = [
     (
         "ai_user",
         "AI fetching a page for someone",
@@ -80,6 +80,18 @@ const SECTIONS: [(&str, &str, &str, &[&str]); 8] = [
         &["tool"],
     ),
     (
+        "pretender",
+        "Pretenders",
+        "They say they are a browser and connect like something else: a program with a browser's name. Each is listed by the program its connection looks like, when that is known.",
+        &["pretender"],
+    ),
+    (
+        "automated",
+        "Automated browsers",
+        "Real browsers that said software was driving them, or whose pointer events a script made.",
+        &["automated"],
+    ),
+    (
         "probe",
         "Probes",
         "Automated scanners trying known weak spots such as login pages and leaked config files, and anything using a crawler's name from addresses its operator does not list. They never find anything on a static site, but they are counted here.",
@@ -93,7 +105,7 @@ pub fn page(conn: &Connection, range: Range, now: i64) -> Result<(String, String
         conn,
         "SELECT agent_class, agent_name, crawler_verdict, crawler_operator, COUNT(*), COUNT(DISTINCT net), \
          COUNT(DISTINCT site), MAX(ts), MIN(ts), SUM(kind = 'page'), SUM(status >= 400) FROM requests \
-         WHERE ts >= ?1 AND ts < ?2 AND (agent_class IS NULL OR agent_class != 'human') \
+         WHERE ts >= ?1 AND ts < ?2 AND (agent_class IS NULL OR agent_class NOT IN ('human', 'browser')) \
          GROUP BY 1, 2, 3, 4 ORDER BY 5 DESC",
         params![w.start, w.end],
         |r| {
@@ -117,7 +129,7 @@ pub fn page(conn: &Connection, range: Range, now: i64) -> Result<(String, String
     for (key, site, path, count) in rows(
         conn,
         "SELECT agent_class, agent_name, crawler_verdict, crawler_operator, site, path, COUNT(*) FROM requests \
-         WHERE ts >= ?1 AND ts < ?2 AND (agent_class IS NULL OR agent_class != 'human') \
+         WHERE ts >= ?1 AND ts < ?2 AND (agent_class IS NULL OR agent_class NOT IN ('human', 'browser')) \
          GROUP BY 1, 2, 3, 4, 5, 6 ORDER BY 7 DESC LIMIT 20000",
         params![w.start, w.end],
         |r| {
@@ -151,7 +163,7 @@ pub fn page(conn: &Connection, range: Range, now: i64) -> Result<(String, String
     let mut series: Vec<Vec<i64>> = vec![vec![0; w.buckets]; keys.len()];
     {
         let mut stmt = conn.prepare_cached(&format!(
-            "SELECT ts, {} FROM requests WHERE ts >= ?1 AND ts < ?2 AND (agent_class IS NULL OR agent_class != 'human')",
+            "SELECT ts, {} FROM requests WHERE ts >= ?1 AND ts < ?2 AND (agent_class IS NULL OR agent_class NOT IN ('human', 'browser'))",
             db::GROUP_SQL
         ))?;
         let mut q = stmt.query(params![w.chart_start, w.end])?;

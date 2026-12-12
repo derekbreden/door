@@ -26,13 +26,14 @@ pub fn page(
         None => "/trouble".into(),
     };
 
-    // Missing pages, people first.
+    // Missing pages, real browsers first: a reader who lands on a missing page often leaves
+    // before moving anything, so browsers no hand was seen on count here with people.
     let missing = rows(
         conn,
         &format!(
-            "SELECT site, path, COUNT(*), SUM(agent_class = 'human'), MAX(ts) FROM requests WHERE {SCOPE} \
+            "SELECT site, path, COUNT(*), SUM(agent_class IN ('human', 'browser')), MAX(ts) FROM requests WHERE {SCOPE} \
              AND status = 404 AND COALESCE(agent_class, '') != 'probe' GROUP BY site, path \
-             HAVING SUM(agent_class = 'human') > 0 ORDER BY 4 DESC, 3 DESC LIMIT 20"
+             HAVING SUM(agent_class IN ('human', 'browser')) > 0 ORDER BY 4 DESC, 3 DESC LIMIT 20"
         ),
         p,
         |r| {
@@ -71,7 +72,7 @@ pub fn page(
         conn,
         &format!(
             "SELECT COUNT(*) FROM (SELECT 1 FROM requests WHERE {SCOPE} AND status = 404 \
-             AND COALESCE(agent_class, '') != 'probe' GROUP BY site, path HAVING SUM(agent_class = 'human') = 0)"
+             AND COALESCE(agent_class, '') != 'probe' GROUP BY site, path HAVING SUM(agent_class IN ('human', 'browser')) = 0)"
         ),
         p,
         |r| Ok(z(r, 0)),
@@ -131,7 +132,7 @@ pub fn page(
     h.push_str("<div class=\"tiles four\">");
     h.push_str(&html::tile(
         missing_people,
-        "times a person hit a missing page",
+        "times a browser hit a missing page",
         "people",
         Some("#missing"),
         None,
@@ -191,7 +192,7 @@ pub fn page(
             let _ = write!(
                 m,
                 "<li><div class=\"r\"><a class=\"k\" title=\"{}\" href=\"/visits?range={}&amp;site={}&amp;path={}\">{}<span class=\"faint\"> · {}</span></a><span class=\"v\">{}</span></div>\
-                 <div class=\"x\">{} by people · last {}{}</div>{}</li>",
+                 <div class=\"x\">{} by browsers · last {}{}</div>{}</li>",
                 esc(pa),
                 range.key(),
                 url(si.as_deref().unwrap_or("")),
@@ -368,7 +369,7 @@ pub fn page(
     let abandoned = rows(
         conn,
         &format!(
-            "SELECT site, path, COUNT(*), SUM(agent_class = 'human'), SUM(resp_bytes), MAX(content_type) FROM requests \
+            "SELECT site, path, COUNT(*), SUM(agent_class IN ('human', 'browser')), SUM(resp_bytes), MAX(content_type) FROM requests \
              WHERE {SCOPE} AND resp_completed = 0 GROUP BY 1, 2 ORDER BY 3 DESC LIMIT 15"
         ),
         p,
@@ -396,7 +397,7 @@ pub fn page(
             )
             .title(pa)
             .extra(format!(
-                "{} by people · {} sent before they left{}",
+                "{} by browsers · {} sent before they left{}",
                 int(*people),
                 fmt::bytes(*bytes),
                 ct.as_deref()

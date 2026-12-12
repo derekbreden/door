@@ -66,6 +66,10 @@ pub struct StaticOptions {
     pub not_found_file: String,
     /// Added to every response, replacing a header of the same name.
     pub extra_headers: Vec<(String, String)>,
+    /// Markup written into every HTML document just before its closing `</body>` tag, or
+    /// before `</html>` when it has no body tag. A file with neither is served as it is, so
+    /// fragments a page fetches for itself are never changed.
+    pub html_insert: Option<String>,
 }
 
 impl Default for StaticOptions {
@@ -75,6 +79,7 @@ impl Default for StaticOptions {
             cache_control_other: "no-cache".into(),
             not_found_file: "404.html".into(),
             extra_headers: Vec::new(),
+            html_insert: None,
         }
     }
 }

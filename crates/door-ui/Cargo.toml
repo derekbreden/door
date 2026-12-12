@@ -6,6 +6,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+door-record.workspace = true
 axum.workspace = true
 rusqlite.workspace = true
 tokio.workspace = true

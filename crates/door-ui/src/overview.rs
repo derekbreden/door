@@ -19,8 +19,12 @@ const SCOPE: &str = "ts >= ?1 AND ts < ?2 AND (?3 IS NULL OR site = ?3)";
 #[derive(Debug, Default, Clone, Copy, Serialize)]
 pub struct Totals {
     /// Distinct people who came, counted per day: someone who returns on another day counts
-    /// again, because nothing that identifies them across days is kept.
+    /// again, because nothing that identifies them across days is kept. A person is a browser
+    /// in which a hand was seen.
     pub people: i64,
+    /// Browsers on whose pages no hand was seen, counted the same way. They are not counted
+    /// as people and not as machines.
+    pub browsers: i64,
     /// Their visits (runs of activity with no 30-minute gap).
     pub visits: i64,
     /// Pages people read.
@@ -33,7 +37,8 @@ pub struct Totals {
     pub ai_train: i64,
     /// Link-preview fetches when a link was shared.
     pub previews: i64,
-    /// Everything else: search engines, monitors, tools, probes, unknown.
+    /// Everything else: search engines, monitors, tools, probes, automated browsers,
+    /// pretenders, unknown.
     pub other: i64,
 }
 
@@ -44,21 +49,26 @@ pub struct TimeSeries {
     pub starts: Vec<i64>,
     /// Pages and files fetched by people (images, styles and scripts left out).
     pub people: Vec<i64>,
+    /// The same for browsers on whose pages no hand was seen.
+    pub browsers: Vec<i64>,
     /// Everything fetched by machines.
     pub machines: Vec<i64>,
 }
 
-/// Every recorded request and every connection that ended without one, split into the four
+/// Every recorded request and every connection that ended without one, split into the five
 /// kinds the first chart draws. Each vector holds one value per chart bucket, and `people`,
-/// `ai`, `other_machines` and `probes` add up to `everything` in every bucket.
+/// `browsers`, `ai`, `other_machines` and `probes` add up to `everything` in every bucket.
 #[derive(Debug, Clone, Serialize)]
 pub struct Lines {
     pub everything: Vec<i64>,
-    /// `agent_class = 'human'`.
+    /// `agent_class = 'human'`: browsers in which a hand was seen.
     pub people: Vec<i64>,
+    /// `agent_class = 'browser'`: browsers on whose pages no hand was seen.
+    pub browsers: Vec<i64>,
     /// AI assistants, search indexers and training crawlers.
     pub ai: Vec<i64>,
-    /// Search engines, link previews, monitors, tools, unknown and unclassified.
+    /// Search engines, link previews, monitors, tools, automated browsers, pretenders,
+    /// unknown and unclassified.
     pub other_machines: Vec<i64>,
     /// Probes, plus every connection that ended without a request.
     pub probes: Vec<i64>,
@@ -69,6 +79,7 @@ impl Lines {
         Lines {
             everything: vec![0; buckets],
             people: vec![0; buckets],
+            browsers: vec![0; buckets],
             ai: vec![0; buckets],
             other_machines: vec![0; buckets],
             probes: vec![0; buckets],
@@ -81,6 +92,7 @@ impl Lines {
             1 => &mut self.people,
             2 => &mut self.ai,
             4 => &mut self.probes,
+            5 => &mut self.browsers,
             _ => &mut self.other_machines,
         };
         if let (Some(v), Some(all)) = (line.get_mut(i), self.everything.get_mut(i)) {
@@ -94,8 +106,10 @@ impl Lines {
     }
 }
 
-/// Which of [`Lines`] a request belongs to: 1 people, 2 AI, 3 other machines, 4 probes.
+/// Which of [`Lines`] a request belongs to: 1 people, 2 AI, 3 other machines, 4 probes,
+/// 5 browsers no hand was seen on.
 const LINE_SQL: &str = "CASE WHEN agent_class = 'human' THEN 1 \
+    WHEN agent_class = 'browser' THEN 5 \
     WHEN agent_class IN ('ai_user','ai_search','ai_train') THEN 2 \
     WHEN agent_class = 'probe' THEN 4 ELSE 3 END";
 
@@ -225,6 +239,10 @@ pub struct MediaProgress {
 #[derive(Debug, Serialize)]
 pub struct Overview {
     pub range: &'static str,
+    /// A line for the page saying since when hands have been recorded, when that is inside
+    /// the range.
+    #[serde(skip)]
+    pub recording_note: String,
     pub site: Option<String>,
     /// The filtered site's domain, when there is a filter.
     pub domain: Option<String>,
@@ -269,7 +287,8 @@ fn totals(conn: &Connection, start: i64, end: i64, site: Option<&str>) -> Result
          SUM(agent_class = 'human' AND kind = 'page'), \
          SUM(agent_class = 'ai_user' AND COALESCE(kind, '') != 'asset'), \
          SUM(agent_class = 'ai_search'), SUM(agent_class = 'ai_train'), SUM(agent_class = 'preview'), \
-         SUM(agent_class IS NULL OR agent_class NOT IN ('human','ai_user','ai_search','ai_train','preview')) \
+         SUM(agent_class IS NULL OR agent_class NOT IN ('human','browser','ai_user','ai_search','ai_train','preview')), \
+         COUNT(DISTINCT CASE WHEN agent_class = 'browser' THEN {PERSON} END) \
          FROM requests WHERE {SCOPE}"
     );
     Ok(db::one(conn, &sql, params![start, end, site], |r| {
@@ -282,6 +301,7 @@ fn totals(conn: &Connection, start: i64, end: i64, site: Option<&str>) -> Result
             ai_train: z(r, 5),
             previews: z(r, 6),
             other: z(r, 7),
+            browsers: z(r, 8),
         })
     })?
     .unwrap_or_default())
@@ -421,19 +441,20 @@ pub fn gather(
     let (activity, domains) = recorded(conn, &w, site, &known)?;
 
     let mut people = vec![0i64; w.buckets];
+    let mut browsers = vec![0i64; w.buckets];
     let mut machines = vec![0i64; w.buckets];
-    let sql = "SELECT ts, agent_class = 'human' FROM requests WHERE ts >= ?4 AND ts < ?2 \
-         AND (?3 IS NULL OR site = ?3) AND COALESCE(kind, '') != 'asset'"
+    let sql = "SELECT ts, CASE agent_class WHEN 'human' THEN 1 WHEN 'browser' THEN 2 ELSE 0 END FROM requests \
+         WHERE ts >= ?4 AND ts < ?2 AND (?3 IS NULL OR site = ?3) AND COALESCE(kind, '') != 'asset'"
         .to_string();
     {
         let mut stmt = conn.prepare_cached(&sql)?;
         let mut q = stmt.query(params![w.start, w.end, site, w.chart_start])?;
         while let Some(r) = q.next()? {
             if let Some(i) = w.slot(z(r, 0)) {
-                let target = if z(r, 1) == 1 {
-                    &mut people
-                } else {
-                    &mut machines
+                let target = match z(r, 1) {
+                    1 => &mut people,
+                    2 => &mut browsers,
+                    _ => &mut machines,
                 };
                 if let Some(slot) = target.get_mut(i) {
                     *slot += 1;
@@ -447,6 +468,7 @@ pub fn gather(
             .map(|i| w.bucket_start(i) / 1_000_000)
             .collect(),
         people,
+        browsers,
         machines,
     };
 
@@ -455,8 +477,9 @@ pub fn gather(
         &format!(
             "SELECT site, COUNT(DISTINCT CASE WHEN agent_class = 'human' THEN {PERSON} END), \
              SUM(agent_class = 'human' AND kind = 'page'), \
-             SUM(agent_class IS NULL OR agent_class != 'human') \
-             FROM requests WHERE {SCOPE} AND site IS NOT NULL GROUP BY site ORDER BY 2 DESC, 4 DESC"
+             SUM({MACHINE}) \
+             FROM requests WHERE {SCOPE} AND site IS NOT NULL GROUP BY site ORDER BY 2 DESC, 4 DESC",
+            MACHINE = db::MACHINE_SQL
         ),
         p,
         |r| {
@@ -637,6 +660,7 @@ pub fn gather(
 
     let mut out = Overview {
         range: range.key(),
+        recording_note: crate::hands::since_note(conn, w.start)?,
         site: site.map(str::to_string),
         domain: site.map(|name| {
             known
@@ -971,6 +995,13 @@ pub fn render_tiles(o: &Overview, range: Range, site_q: &str) -> String {
         note(t.pages, |p| p.pages),
     ));
     h.push_str(&html::tile(
+        t.browsers,
+        "browsers where no hand was seen",
+        "browser",
+        Some(&format!("/hands?range={r}{site_q}")),
+        note(t.browsers, |p| p.browsers),
+    ));
+    h.push_str(&html::tile(
         t.ai_user,
         "times an AI read a page for someone",
         "ai-user",
@@ -997,7 +1028,7 @@ pub fn render_tiles(o: &Overview, range: Range, site_q: &str) -> String {
     ));
     h.push_str(&html::tile(
         t.other,
-        "everything else: bots, probes, tools",
+        "everything else: bots, probes, tools, pretenders",
         "machine",
         Some(&format!("/machines?range={r}#other")),
         note(t.other, |p| p.other),
@@ -1007,10 +1038,11 @@ pub fn render_tiles(o: &Overview, range: Range, site_q: &str) -> String {
 }
 
 /// The lines of the first chart, in legend order: (class, name, values).
-fn named_lines(l: &Lines) -> [(&'static str, &'static str, &[i64]); 5] {
+fn named_lines(l: &Lines) -> [(&'static str, &'static str, &[i64]); 6] {
     [
         ("all", "Everything", &l.everything),
         ("people", "People", &l.people),
+        ("browser", "Browsers, no hand seen", &l.browsers),
         ("ai", "AI", &l.ai),
         ("other", "Other machines", &l.other_machines),
         ("probe", "Probes and scanners", &l.probes),
@@ -1020,7 +1052,7 @@ fn named_lines(l: &Lines) -> [(&'static str, &'static str, &[i64]); 5] {
 /// A [`chart::lines`] chart of `l`: everything underneath, people on top.
 fn line_chart(l: &Lines, o: &Overview, small: bool, aria: &str) -> String {
     let named = named_lines(l);
-    let order = [0, 3, 2, 4, 1];
+    let order = [0, 4, 3, 5, 2, 1];
     let lines: Vec<Line<'_>> = order
         .iter()
         .filter_map(|&i| named.get(i))
@@ -1088,7 +1120,7 @@ pub fn activity_chart(o: &Overview, range: Range) -> String {
         l,
         o,
         false,
-        &format!("{title}, {}, as lines for everything, people, AI, other machines, and probes and scanners", range.phrase()),
+        &format!("{title}, {}, as lines for everything, people, browsers no hand was seen on, AI, other machines, and probes and scanners", range.phrase()),
     ));
     h.push_str(
         "<details class=\"fold read\"><summary>Show the numbers</summary><div class=\"scroll\">\
@@ -1587,6 +1619,7 @@ pub fn render(o: &Overview, range: Range, now: i64) -> String {
     let _ = write!(h, "<p class=\"lede\">{}</p>", esc(&sub));
     h.push_str(&render_tiles(o, range, &site_q));
     h.push_str(&html::people_note());
+    h.push_str(&o.recording_note);
     h.push_str("<div class=\"cols\">");
     h.push_str(&top_pages(o, range, one));
     h.push_str(&sources(o, range, &site_q));

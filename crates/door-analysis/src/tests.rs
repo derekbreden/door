@@ -1,6 +1,8 @@
 use std::sync::Arc;
 
-use door_record::{Conn, ConnEnd, Crawler, Kind, Origin, Record, Req, Resp, Route, Syn, TcpStats};
+use door_record::{
+    Conn, ConnEnd, Crawler, Kind, Origin, Record, Req, Resp, Route, Syn, TcpStats, Tls,
+};
 use object_store::memory::InMemory;
 use object_store::path::Path as StorePath;
 use object_store::{ObjectStore, ObjectStoreExt};
@@ -86,8 +88,15 @@ fn request(
             options: "mss,sok,ts,nop,ws".into(),
             ..Syn::default()
         }),
-        tls: None,
-        h2: None,
+        // Every request arrives the way Chrome connects, whatever it says it is.
+        tls: Some(Tls {
+            version: "TLSv1.3".into(),
+            alpn: Some("h2".into()),
+            handshake_us: 30_000,
+            hello: Some(shape::tests::chrome_hello()),
+            ..Tls::default()
+        }),
+        h2: Some(shape::tests::h2(shape::tests::CHROME_H2)),
         req: Some(Req {
             method: "GET".into(),
             scheme: "https".into(),
@@ -116,6 +125,7 @@ fn request(
             ..TcpStats::default()
         }),
         end: None,
+        hand: None,
     }
 }
 
@@ -164,9 +174,11 @@ fn connection(n: u32, ts: i64, node: &str) -> Record {
             outcome: "not_tls".into(),
             duration_us: 10,
             bytes_in: 3,
+            requests: 0,
             error: None,
             first_bytes: Some("474554".into()),
         }),
+        hand: None,
     }
 }
 
@@ -350,7 +362,8 @@ async fn ingests_requests_and_connections_from_two_nodes() {
     assert_eq!(row.1, "page");
     assert_eq!(row.2.as_deref(), Some("www.google.com"));
     assert_eq!(row.3.as_deref(), Some("search"));
-    assert_eq!(row.4, "human");
+    // It says it is a browser and connects like one; no page of it recorded a hand.
+    assert_eq!(row.4, "browser");
     assert_eq!(
         (row.5.as_deref(), row.6.as_deref(), row.7.as_str()),
         (Some("Chrome"), Some("macOS"), "desktop")
@@ -418,7 +431,7 @@ async fn ingests_requests_and_connections_from_two_nodes() {
             "/".into(),
             "/about/".into(),
             1,
-            "human".into(),
+            "browser".into(),
             "www.google.com".into()
         )
     );
@@ -983,7 +996,7 @@ fn a_database_stamped_with_the_previous_version_is_emptied() {
     let conn = ingest::open_db(&path).unwrap();
     conn.execute_batch(
         "INSERT INTO ingested_objects VALUES ('records/v1/dt=2026-12-01/hh=00/a-1-x.ndjson.zst', 1, 1);
-         UPDATE meta SET v = '2' WHERE k = 'schema_version';",
+         UPDATE meta SET v = '3' WHERE k = 'schema_version';",
     )
     .unwrap();
     drop(conn);
@@ -994,5 +1007,689 @@ fn a_database_stamped_with_the_previous_version_is_emptied() {
             r.get(0)
         })
         .unwrap();
-    assert_eq!((ingest::DB_VERSION, version.as_str()), ("3", "3"));
+    assert_eq!((ingest::DB_VERSION, version.as_str()), ("4", "4"));
+}
+
+/// A post from a page's recorder: one piece of a recording.
+fn piece(n: u32, ts: i64, ip: &str, ua: &str, body: &str) -> Record {
+    let mut rec = request(
+        n,
+        ts,
+        "ash",
+        ip,
+        ua,
+        "/-/hand",
+        None,
+        204,
+        "",
+        Some("empty"),
+    );
+    if let Some(req) = rec.req.as_mut() {
+        req.method = "POST".into();
+        req.body_bytes = body.len() as u64;
+    }
+    rec.route = Some(Route {
+        site: "example".into(),
+        handler: "hand".into(),
+        detail: Some("piece".into()),
+    });
+    rec.hand = Some(body.to_string());
+    rec
+}
+
+fn hello_piece(view: &str, path: &str, webdriver: u8) -> String {
+    format!(
+        r#"{{"v":1,"p":"{view}","n":0,"u":"{path}","t":300,"b":0,"dh":40000,"w":12800,"h":8000,"sx":0,"sy":0,"wd":{webdriver},"vs":1,"fr":0}}"#
+    )
+}
+
+fn moving_piece(view: &str, number: u32) -> String {
+    format!(
+        r#"{{"v":1,"p":"{view}","n":{number},"u":"/","t":4000,"b":0,"dh":40000,"e":"M20000,4000,3000;m80,300,0;M80,300,0;W9000,0,1200,0;S160,0,1200"}}"#
+    )
+}
+
+/// Ingests the batches in order, each as its own object, and opens the database.
+fn ingested(dir: &std::path::Path, batches: &[&[Record]]) -> Connection {
+    let mut conn = ingest::open_db(&dir.join("t.sqlite3")).unwrap();
+    for (i, records) in batches.iter().enumerate() {
+        ingest::ingest_object(&mut conn, None, &format!("k{i}"), &batch(records), 1).unwrap();
+    }
+    conn
+}
+
+/// (class, name, why, views, hand, automated, claim, via) of the only visit.
+type Verdict = (
+    String,
+    Option<String>,
+    Option<String>,
+    i64,
+    i64,
+    i64,
+    Option<String>,
+    Option<String>,
+);
+
+fn verdict(conn: &Connection) -> Verdict {
+    assert_eq!(count(conn, "SELECT count(*) FROM visits"), 1);
+    conn.query_row(
+        "SELECT agent_class, agent_name, why, views, hand, automated, claim, via FROM visits",
+        [],
+        |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+                r.get(6)?,
+                r.get(7)?,
+            ))
+        },
+    )
+    .unwrap()
+}
+
+fn request_classes(conn: &Connection) -> Vec<(String, Option<String>)> {
+    conn.prepare("SELECT agent_class, agent_name FROM requests ORDER BY id")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
+}
+
+const IP: &str = "73.9.9.9";
+
+#[test]
+fn a_recorded_hand_makes_the_visit_a_person() {
+    let dir = tempfile::tempdir().unwrap();
+    let t = base_ts();
+    let visit = [
+        page(1, t, "ash", IP, "/"),
+        request(
+            2,
+            t + 100_000,
+            "ash",
+            IP,
+            CHROME,
+            "/site.css",
+            None,
+            200,
+            "text/css",
+            Some("style"),
+        ),
+        piece(3, t + 300_000, IP, CHROME, &hello_piece("v1", "/", 0)),
+    ];
+    let conn = ingested(dir.path(), &[&visit]);
+    // The page ran and nothing has moved yet: a browser, no hand seen.
+    let (class, name, why, views, hand, automated, claim, _) = verdict(&conn);
+    assert_eq!(
+        (class.as_str(), name, views, hand, automated),
+        ("browser", None, 1, 0, 0)
+    );
+    assert_eq!(
+        why.as_deref(),
+        Some("page open under a second, nothing moved")
+    );
+    assert_eq!(claim.as_deref(), Some("match"));
+    drop(conn);
+
+    let later = [piece(4, t + 4_000_000, IP, CHROME, &moving_piece("v1", 1))];
+    let conn = ingested(dir.path(), &[&later]);
+    let (class, name, why, views, hand, automated, _, _) = verdict(&conn);
+    assert_eq!(
+        (class.as_str(), name, views, hand, automated),
+        ("human", None, 1, 1, 0)
+    );
+    assert_eq!(
+        why.as_deref(),
+        Some("pointer moved under a second over 60 px, wheel turned once")
+    );
+    // Every request of the visit is a person's now, and the posts are not requests at all.
+    assert_eq!(
+        request_classes(&conn),
+        vec![("human".to_string(), None), ("human".to_string(), None)]
+    );
+    assert_eq!(count(&conn, "SELECT count(*) FROM hand_pieces"), 2);
+    assert_eq!(count(&conn, "SELECT requests FROM visits"), 2);
+    let view: (String, String, i64, i64, i64, i64, i64, String) = conn
+        .query_row(
+            "SELECT verdict, path, pieces, moves, wheels, scrolls, width, visit_id FROM hands",
+            [],
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                    r.get(6)?,
+                    r.get(7)?,
+                ))
+            },
+        )
+        .unwrap();
+    assert_eq!(view, ("hand".into(), "/".into(), 2, 3, 1, 1, 1280, id(1)));
+    // The visit lasted until the last piece arrived; its last request was earlier.
+    let ends: (i64, i64) = conn
+        .query_row("SELECT last_ts, last_request_ts FROM visits", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .unwrap();
+    assert_eq!(ends, (t + 4_000_000, t + 100_000));
+    assert_eq!(
+        conn.query_row(
+            "SELECT json_extract(raw, '$.hand') FROM hand_pieces WHERE id = ?1",
+            [id(4)],
+            |r| r.get::<_, String>(0)
+        )
+        .unwrap(),
+        moving_piece("v1", 1)
+    );
+}
+
+#[test]
+fn a_recording_that_arrives_before_its_page_is_still_the_visit_s() {
+    let dir = tempfile::tempdir().unwrap();
+    let t = base_ts();
+    let pieces = [
+        piece(3, t + 300_000, IP, CHROME, &hello_piece("v1", "/", 0)),
+        piece(4, t + 4_000_000, IP, CHROME, &moving_piece("v1", 1)),
+    ];
+    let pages = [page(1, t, "fra", IP, "/")];
+    let conn = ingested(dir.path(), &[&pieces]);
+    assert_eq!(count(&conn, "SELECT count(*) FROM visits"), 0);
+    assert_eq!(
+        count(&conn, "SELECT count(*) FROM hands WHERE visit_id IS NULL"),
+        1
+    );
+    drop(conn);
+    let conn = ingested(dir.path(), &[&pages]);
+    let (class, _, _, views, hand, _, _, _) = verdict(&conn);
+    assert_eq!((class.as_str(), views, hand), ("human", 1, 1));
+    assert_eq!(request_classes(&conn), vec![("human".to_string(), None)]);
+    assert_eq!(
+        count(&conn, "SELECT count(*) FROM hands WHERE visit_id IS NULL"),
+        0
+    );
+}
+
+#[test]
+fn visits_that_merge_keep_their_recordings() {
+    let dir = tempfile::tempdir().unwrap();
+    let t = base_ts();
+    // Two visits an hour apart, the second with a hand; then a request between them arrives
+    // late and makes them one.
+    let first = [page(1, t, "ash", IP, "/")];
+    let second = [
+        page(2, t + 50 * MIN, "ash", IP, "/b/"),
+        piece(
+            3,
+            t + 50 * MIN + 300_000,
+            IP,
+            CHROME,
+            &hello_piece("v2", "/b/", 0),
+        ),
+        piece(
+            4,
+            t + 50 * MIN + 4_000_000,
+            IP,
+            CHROME,
+            &moving_piece("v2", 1),
+        ),
+    ];
+    let conn = ingested(dir.path(), &[&first, &second]);
+    assert_eq!(count(&conn, "SELECT count(*) FROM visits"), 2);
+    assert_eq!(
+        count(
+            &conn,
+            "SELECT count(*) FROM visits WHERE agent_class = 'human'"
+        ),
+        1
+    );
+    assert_eq!(
+        request_classes(&conn),
+        vec![("browser".to_string(), None), ("human".to_string(), None)]
+    );
+    drop(conn);
+    let bridge = [page(5, t + 25 * MIN, "fra", IP, "/a/")];
+    let conn = ingested(dir.path(), &[&bridge]);
+    let (class, _, _, views, hand, _, _, _) = verdict(&conn);
+    assert_eq!((class.as_str(), views, hand), ("human", 1, 1));
+    assert_eq!(count(&conn, "SELECT requests FROM visits"), 3);
+    assert_eq!(request_classes(&conn), vec![("human".to_string(), None); 3]);
+    assert_eq!(
+        conn.query_row("SELECT visit_id FROM hands", [], |r| r.get::<_, String>(0))
+            .unwrap(),
+        conn.query_row("SELECT id FROM visits", [], |r| r.get::<_, String>(0))
+            .unwrap()
+    );
+}
+
+#[test]
+fn a_browser_that_says_it_is_driven_is_automated_whatever_moves() {
+    let dir = tempfile::tempdir().unwrap();
+    let t = base_ts();
+    let visit = [
+        page(1, t, "ash", IP, "/"),
+        piece(2, t + 300_000, IP, CHROME, &hello_piece("v1", "/", 1)),
+        piece(3, t + 4_000_000, IP, CHROME, &moving_piece("v1", 1)),
+    ];
+    let conn = ingested(dir.path(), &[&visit]);
+    let (class, name, why, views, hand, automated, _, _) = verdict(&conn);
+    assert_eq!(
+        (class.as_str(), name, views, hand, automated),
+        ("automated", None, 1, 0, 1)
+    );
+    assert!(
+        why.as_deref()
+            .unwrap()
+            .starts_with("its browser says software is driving it")
+    );
+    assert_eq!(
+        request_classes(&conn),
+        vec![("automated".to_string(), None)]
+    );
+}
+
+#[test]
+fn a_post_that_is_not_a_piece_is_automation_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let t = base_ts();
+    let mut refused = piece(3, t + 2_000_000, IP, CHROME, "");
+    refused.hand = None;
+    refused.resp.as_mut().unwrap().status = 413;
+    let visit = [
+        page(1, t, "ash", IP, "/"),
+        piece(2, t + 1_000_000, IP, CHROME, "{\"v\":1,\"nonsense\":true}"),
+        refused,
+    ];
+    let conn = ingested(dir.path(), &[&visit]);
+    let (class, _, why, views, hand, automated, _, _) = verdict(&conn);
+    assert_eq!(
+        (class.as_str(), views, hand, automated),
+        ("automated", 2, 0, 1)
+    );
+    assert_eq!(
+        why.as_deref(),
+        Some("posted something the recorder never sends")
+    );
+    assert_eq!(
+        count(&conn, "SELECT count(*) FROM hands WHERE verdict = 'junk'"),
+        2
+    );
+    // Asking for the address by hand is not a post, so it is an ordinary request.
+    drop(conn);
+    let mut looked = piece(9, t + 3_000_000, "73.8.8.8", CHROME, "");
+    looked.hand = None;
+    looked.req.as_mut().unwrap().method = "GET".into();
+    looked.resp.as_mut().unwrap().status = 405;
+    let conn = ingested(dir.path(), &[&[looked]]);
+    assert_eq!(count(&conn, "SELECT count(*) FROM hand_pieces"), 2);
+    assert_eq!(
+        count(
+            &conn,
+            "SELECT count(*) FROM requests WHERE path = '/-/hand'"
+        ),
+        1
+    );
+}
+
+#[test]
+fn a_post_turned_away_or_in_a_newer_format_says_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let t = base_ts();
+    let mut too_many = piece(3, t + 2_000_000, IP, CHROME, "");
+    too_many.hand = None;
+    too_many.resp.as_mut().unwrap().status = 429;
+    let visit = [
+        page(1, t, "ash", IP, "/"),
+        piece(2, t + 1_000_000, IP, CHROME, r#"{"v":2,"p":"v1","n":0}"#),
+        too_many,
+    ];
+    let conn = ingested(dir.path(), &[&visit]);
+    assert_eq!(count(&conn, "SELECT count(*) FROM hand_pieces"), 0);
+    assert_eq!(count(&conn, "SELECT count(*) FROM requests"), 1);
+    assert_eq!(verdict(&conn).0, "browser");
+}
+
+/// A request that says it is Chrome and arrives the way `hello` and `h2` say.
+fn dressed(n: u32, ts: i64, ua: &str, hello: door_record::Hello, h2: Option<&str>) -> Record {
+    let mut rec = request(n, ts, "ash", IP, ua, "/", None, 200, "text/html", None);
+    rec.tls.as_mut().unwrap().hello = Some(hello);
+    rec.h2 = h2.map(shape::tests::h2);
+    if h2.is_none() {
+        rec.req.as_mut().unwrap().version = "HTTP/1.1".into();
+    }
+    rec
+}
+
+const IPHONE: &str = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1";
+
+#[test]
+fn a_program_that_only_says_it_is_a_browser_is_a_pretender() {
+    let t = base_ts();
+    // Go's standard library saying it is Chrome.
+    let dir = tempfile::tempdir().unwrap();
+    let go = [dressed(1, t, CHROME, shape::tests::go_hello(), None)];
+    let conn = ingested(dir.path(), &[&go]);
+    let (class, name, why, views, _, _, claim, _) = verdict(&conn);
+    assert_eq!(
+        (class.as_str(), name.as_deref(), views),
+        ("pretender", Some("Go"), 0)
+    );
+    assert_eq!(
+        why.as_deref(),
+        Some("says Chrome on macOS, connects like Go")
+    );
+    assert_eq!(claim.as_deref(), Some("none"));
+    assert_eq!(
+        request_classes(&conn),
+        vec![("pretender".to_string(), Some("Go".to_string()))]
+    );
+    let row: (Option<String>, String, Option<String>) = conn
+        .query_row(
+            "SELECT conn_engine, claim, software FROM requests",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(row, (None, "none".into(), Some("Go".into())));
+
+    // Chrome saying it is Safari on an iPhone.
+    let dir = tempfile::tempdir().unwrap();
+    let chrome = [dressed(
+        1,
+        t,
+        IPHONE,
+        shape::tests::chrome_hello(),
+        Some(shape::tests::CHROME_H2),
+    )];
+    let conn = ingested(dir.path(), &[&chrome]);
+    let (class, name, why, _, _, _, claim, _) = verdict(&conn);
+    assert_eq!(
+        (class.as_str(), name.as_deref()),
+        ("pretender", Some("Chrome"))
+    );
+    assert_eq!(
+        why.as_deref(),
+        Some("says Safari on iOS, connects like Chrome")
+    );
+    assert_eq!(claim.as_deref(), Some("other"));
+
+    // Chrome's hello followed by Go's HTTP/2.
+    let dir = tempfile::tempdir().unwrap();
+    let both = [dressed(
+        1,
+        t,
+        CHROME,
+        shape::tests::chrome_hello(),
+        Some(shape::tests::GO_H2),
+    )];
+    let conn = ingested(dir.path(), &[&both]);
+    let (class, name, why, _, _, _, _, _) = verdict(&conn);
+    assert_eq!((class.as_str(), name.as_deref()), ("pretender", Some("Go")));
+    assert_eq!(
+        why.as_deref(),
+        Some("says Chrome on macOS, connects like Go")
+    );
+
+    // A browser name over plain http that never comes back over https.
+    let dir = tempfile::tempdir().unwrap();
+    let mut plain = request(1, t, "ash", IP, CHROME, "/", None, 301, "", None);
+    plain.tls = None;
+    plain.h2 = None;
+    plain.req.as_mut().unwrap().scheme = "http".into();
+    let conn = ingested(dir.path(), &[&[plain.clone()]]);
+    let (class, name, why, _, _, _, claim, _) = verdict(&conn);
+    assert_eq!((class.as_str(), name, claim), ("pretender", None, None));
+    assert_eq!(
+        why.as_deref(),
+        Some("says Chrome on macOS, never followed the redirect to https")
+    );
+    drop(conn);
+    // When it does come back the way Chrome connects, it was a browser all along.
+    let followed = [page(2, t + 200_000, "ash", IP, "/")];
+    let conn = ingested(dir.path(), &[&followed]);
+    let (class, _, why, _, _, _, claim, _) = verdict(&conn);
+    assert_eq!(
+        (class.as_str(), claim.as_deref()),
+        ("browser", Some("match"))
+    );
+    assert_eq!(
+        why.as_deref(),
+        Some("connects like the browser it names; its pages sent no recording")
+    );
+    assert_eq!(
+        request_classes(&conn),
+        vec![("browser".to_string(), None); 2]
+    );
+}
+
+#[test]
+fn a_page_that_ran_was_in_a_browser_whatever_carried_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let t = base_ts();
+    // Something between the reader and the site opens its own connections, as antivirus and
+    // office proxies do, so the connection is not Chrome's; but the page's script ran.
+    let mut hello = piece(2, t + 300_000, IP, CHROME, &hello_piece("v1", "/", 0));
+    hello.tls.as_mut().unwrap().hello = Some(shape::tests::go_hello());
+    hello.h2 = None;
+    let visit = [dressed(1, t, CHROME, shape::tests::go_hello(), None), hello];
+    let conn = ingested(dir.path(), &[&visit]);
+    let (class, name, why, views, hand, _, claim, _) = verdict(&conn);
+    assert_eq!((class.as_str(), name, views, hand), ("browser", None, 1, 0));
+    assert_eq!(claim.as_deref(), Some("none"));
+    assert_eq!(
+        why.as_deref(),
+        Some(
+            "page open under a second, nothing moved; its connection is not its browser's own, so something sits between"
+        )
+    );
+    assert_eq!(request_classes(&conn), vec![("browser".to_string(), None)]);
+    drop(conn);
+    // And a hand on such a page is a person.
+    let mut moved = piece(3, t + 4_000_000, IP, CHROME, &moving_piece("v1", 1));
+    moved.tls.as_mut().unwrap().hello = Some(shape::tests::go_hello());
+    let conn = ingested(dir.path(), &[&[moved]]);
+    assert_eq!(verdict(&conn).0, "human");
+}
+
+#[test]
+fn a_probe_stays_a_probe_and_a_named_agent_is_not_judged_as_a_browser() {
+    let dir = tempfile::tempdir().unwrap();
+    let t = base_ts();
+    let visit = [
+        dressed(1, t, CHROME, shape::tests::go_hello(), None),
+        request(
+            2,
+            t + 1_000,
+            "ash",
+            IP,
+            CHROME,
+            "/.env",
+            None,
+            404,
+            "text/html",
+            None,
+        ),
+    ];
+    let conn = ingested(dir.path(), &[&visit]);
+    let (class, _, why, _, _, _, _, _) = verdict(&conn);
+    assert_eq!((class.as_str(), why), ("probe", None));
+    // Its ordinary request keeps what its own connection said.
+    assert_eq!(
+        request_classes(&conn),
+        vec![
+            ("pretender".to_string(), Some("Go".to_string())),
+            ("probe".to_string(), None)
+        ]
+    );
+
+    let dir = tempfile::tempdir().unwrap();
+    let curl = [request(
+        1,
+        t,
+        "ash",
+        IP,
+        "curl/8.0",
+        "/",
+        None,
+        200,
+        "text/html",
+        None,
+    )];
+    let conn = ingested(dir.path(), &[&curl]);
+    let (class, name, why, _, _, _, claim, _) = verdict(&conn);
+    assert_eq!((class.as_str(), name.as_deref()), ("tool", Some("curl")));
+    assert_eq!((why, claim), (None, None));
+    // What the connection looks like is still noted.
+    assert_eq!(
+        conn.query_row("SELECT software FROM requests", [], |r| r
+            .get::<_, Option<String>>(0))
+            .unwrap()
+            .as_deref(),
+        Some("Chrome")
+    );
+}
+
+#[test]
+fn a_long_handshake_on_a_short_round_trip_came_through_a_proxy() {
+    let dir = tempfile::tempdir().unwrap();
+    let t = base_ts();
+    let mut through = page(1, t, "ash", IP, "/");
+    through.tls.as_mut().unwrap().handshake_us = 569_000;
+    through.tcp = Some(TcpStats {
+        rtt_us: 1_100,
+        min_rtt_us: 900,
+        ..TcpStats::default()
+    });
+    let mut straight = page(2, t + 1_000, "ash", "73.7.7.7", "/");
+    straight.tls.as_mut().unwrap().handshake_us = 62_000;
+    straight.tcp = Some(TcpStats {
+        rtt_us: 56_000,
+        min_rtt_us: 55_000,
+        ..TcpStats::default()
+    });
+    let conn = ingested(dir.path(), &[&[through, straight]]);
+    let via: Vec<(String, String)> = conn
+        .prepare(
+            "SELECT r.via, v.via FROM requests r JOIN visits v ON v.id = r.visit_id ORDER BY r.id",
+        )
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(
+        via,
+        vec![
+            ("proxy".to_string(), "proxy".to_string()),
+            ("direct".to_string(), "direct".to_string())
+        ]
+    );
+}
+
+#[test]
+fn the_end_of_a_connection_that_carried_requests_is_a_close() {
+    let dir = tempfile::tempdir().unwrap();
+    let t = base_ts();
+    let mut close = connection(2, t, "ash");
+    close.conn.id = "c-1".into();
+    close.end = Some(ConnEnd {
+        outcome: "closed".into(),
+        duration_us: 192_000_000,
+        bytes_in: 2_400,
+        requests: 7,
+        error: None,
+        first_bytes: None,
+    });
+    let records = [
+        page(1, t, "ash", IP, "/"),
+        close,
+        connection(3, t + 5, "ash"),
+    ];
+    let conn = ingested(dir.path(), &[&records]);
+    assert_eq!(count(&conn, "SELECT count(*) FROM connections"), 1);
+    let row: (String, String, i64, i64) = conn
+        .query_row(
+            "SELECT c.outcome, r.path, c.requests, c.duration_us FROM closes c JOIN requests r ON r.conn_id = c.conn_id",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .unwrap();
+    assert_eq!(row, ("closed".into(), "/".into(), 7, 192_000_000));
+    // A record written before closes were kept says nothing about requests: it is a
+    // connection without one.
+    let line = connection(4, t + 9, "ash").to_line();
+    assert!(!line.contains("\"requests\""));
+}
+
+#[test]
+fn building_a_visit_piece_by_piece_and_all_at_once_agree() {
+    let t = base_ts();
+    let records = [
+        page(1, t, "ash", IP, "/"),
+        dressed(2, t + 1_000, CHROME, shape::tests::go_hello(), None),
+        piece(3, t + 300_000, IP, CHROME, &hello_piece("v1", "/", 0)),
+        page(4, t + 40 * MIN, "ash", IP, "/b/"),
+        piece(
+            5,
+            t + 40 * MIN + 4_000_000,
+            IP,
+            CHROME,
+            &moving_piece("v9", 1),
+        ),
+        page(6, t + 20 * MIN, "fra", IP, "/a/"),
+    ];
+    let snapshot = |conn: &Connection| -> Vec<String> {
+        let mut out: Vec<String> = conn
+            .prepare(
+                "SELECT quote(agent_class) || quote(agent_name) || quote(why) || quote(views) || quote(hand) || quote(claim) \
+                 || quote(claim_match) || quote(claim_none) || quote(requests) || quote(started_ts) || quote(last_ts) \
+                 || quote(last_request_ts) FROM visits",
+            )
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        out.extend(
+            conn.prepare(
+                "SELECT id || quote(agent_class) || quote(agent_name) FROM requests ORDER BY id",
+            )
+            .unwrap()
+            .query_map([], |r| r.get::<_, String>(0))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap(),
+        );
+        out
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let together = snapshot(&ingested(dir.path(), &[&records]));
+    for order in [
+        [5usize, 4, 3, 2, 1, 0],
+        [2, 4, 0, 5, 1, 3],
+        [1, 5, 3, 0, 4, 2],
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let one_by_one: Vec<Vec<Record>> =
+            order.iter().map(|i| vec![records[*i].clone()]).collect();
+        let batches: Vec<&[Record]> = one_by_one.iter().map(Vec::as_slice).collect();
+        assert_eq!(
+            snapshot(&ingested(dir.path(), &batches)),
+            together,
+            "{order:?}"
+        );
+    }
+    assert_eq!(together.len(), 1 + 4);
+    assert!(
+        together[0].starts_with("'human'NULL'pointer moved"),
+        "{}",
+        together[0]
+    );
 }

@@ -161,6 +161,9 @@ pub struct Site {
     pub redirect: Option<Redirect>,
     pub cache_html: Option<String>,
     pub cache_other: Option<String>,
+    /// Whether the site's pages load the recorder of pointer movement and scrolling
+    /// ([`crate::hand`]). On unless set to `false`.
+    pub hand: Option<bool>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

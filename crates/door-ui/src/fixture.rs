@@ -4,7 +4,9 @@
 //! computers from many places, AI agents of all three kinds, link previews, search engines,
 //! monitors, tools and probes, range requests against a video and an audiobook, abandoned
 //! downloads, connections that never sent a request, NULLs where real data has them, and a
-//! few hostile strings to prove escaping. Like real records, nothing holds a full address: each
+//! few hostile strings to prove escaping. Most people's pages recorded a hand (a pointer's
+//! path or a finger's strokes); some browsers recorded none; some programs only say they are
+//! a browser, and a few browsers say software is driving them. Like real records, nothing holds a full address: each
 //! client is an address block and a daily visitor stand-in, and some crawlers are impostors.
 
 use std::collections::BTreeMap;
@@ -35,6 +37,10 @@ pub struct Summary {
     pub hostile_record: String,
     /// A record from the `connections` table.
     pub connection_record: String,
+    /// A visit whose page recorded a pointer moving.
+    pub hand_visit: String,
+    /// A visit by a program that only says it is a browser.
+    pub pretender_visit: String,
 }
 
 /// Creates an empty analysis database at `path`.
@@ -1313,6 +1319,85 @@ const AGENTS: &[Agent] = &[
         weight: 3,
         crawler: None,
     },
+    // Programs that say they are a browser and connect like what they are.
+    Agent {
+        class: "pretender",
+        name: "Go",
+        ua: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        org: "Hetzner Online",
+        asn: 24940,
+        country: "DE",
+        prefix: "88.198",
+        ja4: GO_JA4,
+        http: "HTTP/1.1",
+        weight: 14,
+        crawler: None,
+    },
+    Agent {
+        class: "pretender",
+        name: "Chrome",
+        ua: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1",
+        org: "DigitalOcean",
+        asn: 14061,
+        country: "US",
+        prefix: "164.92",
+        ja4: CHROME_JA4,
+        http: "HTTP/2",
+        weight: 6,
+        crawler: None,
+    },
+    Agent {
+        class: "pretender",
+        name: "OpenSSL",
+        ua: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15",
+        org: "OVH SAS",
+        asn: 16276,
+        country: "FR",
+        prefix: "51.77",
+        ja4: CURL_JA4,
+        http: "HTTP/1.1",
+        weight: 5,
+        crawler: None,
+    },
+    // A real browser that says software is driving it.
+    Agent {
+        class: "automated",
+        name: "",
+        ua: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        org: "Amazon.com",
+        asn: 16509,
+        country: "US",
+        prefix: "3.80",
+        ja4: CHROME_JA4,
+        http: "HTTP/2",
+        weight: 8,
+        crawler: None,
+    },
+];
+
+/// What each pretender in [`AGENTS`] says it is: (name, browser, system, device, why).
+const PRETENCES: [(&str, &str, &str, &str, &str); 3] = [
+    (
+        "Go",
+        "Chrome",
+        "Windows",
+        "desktop",
+        "says Chrome on Windows, connects like Go",
+    ),
+    (
+        "Chrome",
+        "Safari",
+        "iOS",
+        "mobile",
+        "says Safari on iOS, connects like Chrome",
+    ),
+    (
+        "OpenSSL",
+        "Safari",
+        "macOS",
+        "desktop",
+        "says Safari on macOS, connects like OpenSSL",
+    ),
 ];
 
 const PROBE_PATHS: &[&str] = &[
@@ -1910,7 +1995,7 @@ impl Gen {
         r.conn_seq = seq;
         r.ua = Some(a.ua.into());
         r.class = Some(a.class.into());
-        r.name = Some(a.name.into());
+        r.name = (!a.name.is_empty()).then(|| a.name.into());
         // The operators' lists were first fetched four weeks ago; earlier requests are unchecked.
         r.crawler = a.crawler.map(|(operator, verdict)| {
             (
@@ -2816,6 +2901,7 @@ impl Gen {
             ]))?;
         }
         drop(stmt);
+        self.judged(tx)?;
         tx.execute(
             "INSERT INTO ingested_objects (key, records, ingested_ts) VALUES ('fixture', ?1, ?2)",
             rusqlite::params![(self.rows.len() + self.conns.len()) as i64, self.now],
@@ -2829,4 +2915,512 @@ impl Gen {
         self.summary.connections = self.conns.len();
         Ok(())
     }
+
+    /// What the analysis decides about everything that says it is a browser, written the way
+    /// it writes it: what each connection looks like, what each page recorded, and so which
+    /// visits are people, which are browsers no hand was seen on, and why.
+    fn judged(&mut self, tx: &rusqlite::Transaction<'_>) -> rusqlite::Result<()> {
+        // What each connection has the shape of, set against the browser the request names.
+        tx.execute_batch(
+            "UPDATE requests SET conn_engine = CASE WHEN ja4 LIKE '%_8daaf6152771_%' THEN 'chromium' \
+               WHEN ja4 LIKE '%_5b57614c22b0_%' THEN 'firefox' WHEN ja4 LIKE '%_a09f3c656075_%' THEN 'webkit' END, \
+             software = CASE WHEN ja4 LIKE '%_8daaf6152771_%' THEN 'Chrome' WHEN ja4 LIKE '%_5b57614c22b0_%' THEN 'Firefox' \
+               WHEN ja4 LIKE '%_a09f3c656075_%' THEN 'Safari' WHEN ja4 LIKE '%_f57a46bbacb6_%' THEN 'Go' \
+               WHEN ja4 LIKE '%_e8f1e7e78f70_%' THEN 'OpenSSL' END, \
+             via = CASE WHEN ja4 IS NULL THEN NULL WHEN agent_class = 'automated' OR (agent_class = 'human' AND network_kind = 'hosting') \
+               THEN 'proxy' ELSE 'direct' END \
+             WHERE ja4 IS NOT NULL;
+             UPDATE requests SET claim = 'match' WHERE agent_class IN ('human', 'automated') AND ja4 IS NOT NULL;
+             UPDATE requests SET claim = CASE agent_name WHEN 'Chrome' THEN 'other' ELSE 'none' END \
+             WHERE agent_class = 'pretender' AND ja4 IS NOT NULL;
+             UPDATE visits SET claim = (SELECT max(claim) FROM requests WHERE visit_id = visits.id), \
+               via = (SELECT max(via) FROM requests WHERE visit_id = visits.id), \
+               claim_match = (SELECT count(*) FROM requests WHERE visit_id = visits.id AND claim = 'match'), \
+               claim_other = (SELECT count(*) FROM requests WHERE visit_id = visits.id AND claim = 'other'), \
+               claim_none = (SELECT count(*) FROM requests WHERE visit_id = visits.id AND claim = 'none'), \
+               last_request_ts = last_ts, views = 0, hand = 0, automated = 0 \
+             WHERE agent_class IN ('human', 'automated', 'pretender');",
+        )?;
+        for (name, browser, os, device, why) in PRETENCES {
+            tx.execute(
+                "UPDATE requests SET browser = ?2, os = ?3, device = ?4 WHERE agent_class = 'pretender' AND agent_name = ?1",
+                rusqlite::params![name, browser, os, device],
+            )?;
+            tx.execute(
+                "UPDATE visits SET browser = ?2, os = ?3, device = ?4, why = ?5, software = ?1 \
+                 WHERE agent_class = 'pretender' AND agent_name = ?1",
+                rusqlite::params![name, browser, os, device, why],
+            )?;
+        }
+        tx.execute_batch(
+            "UPDATE requests SET browser = 'Chrome', os = 'Linux', device = 'desktop' WHERE agent_class = 'automated';
+             UPDATE visits SET browser = 'Chrome', os = 'Linux', device = 'desktop' WHERE agent_class = 'automated';",
+        )?;
+
+        // What the pages of each such visit recorded.
+        struct Visit {
+            id: String,
+            visitor: String,
+            site: Option<String>,
+            path: Option<String>,
+            started: i64,
+            last: i64,
+            class: String,
+            phone: bool,
+        }
+        let visits: Vec<Visit> = {
+            let mut stmt = tx.prepare(
+                "SELECT id, visitor, site, entry_path, started_ts, last_ts, agent_class, device IN ('mobile', 'tablet') \
+                 FROM visits WHERE agent_class IN ('human', 'automated') ORDER BY id",
+            )?;
+            let rows = stmt.query_map([], |r| {
+                Ok(Visit {
+                    id: r.get(0)?,
+                    visitor: r.get(1)?,
+                    site: r.get(2)?,
+                    path: r.get(3)?,
+                    started: r.get(4)?,
+                    last: r.get(5)?,
+                    class: r.get(6)?,
+                    phone: r.get::<_, Option<bool>>(7)?.unwrap_or(false),
+                })
+            })?;
+            rows.collect::<Result<_, _>>()?
+        };
+        for v in &visits {
+            let roll = fnv(&v.id) % 100;
+            let automated = v.class == "automated";
+            // Of the people: most moved something, some opened a page and moved nothing, and
+            // from some no recording came at all.
+            let what = match roll {
+                _ if automated => Recorded::Automated,
+                0..=73 => Recorded::Hand,
+                74..=83 => Recorded::Still,
+                84..=88 => Recorded::Scrolled,
+                _ => Recorded::Nothing,
+            };
+            let stay_ms = ((v.last - v.started) / 1000).clamp(4_000, 600_000) + (roll as i64) * 90;
+            let class = match what {
+                Recorded::Hand => "human",
+                Recorded::Automated => "automated",
+                _ => "browser",
+            };
+            let mut why =
+                "connects like the browser it names; its pages sent no recording".to_string();
+            if what != Recorded::Nothing {
+                let path = v.path.clone().unwrap_or_else(|| "/".into());
+                let made = recording(&mut self.rng, &path, what, v.phone, stay_ms);
+                why.clone_from(&made.note);
+                let view = format!("{:x}", fnv(&format!("view{}", v.id)));
+                for (n, (after_ms, piece)) in made.pieces.iter().enumerate() {
+                    let ts = v.started + 300_000 + after_ms * 1000;
+                    let id = self.uuid(ts);
+                    let raw = json!({
+                        "v": 3, "kind": "request", "id": id, "node": "ash", "ts": ts,
+                        "visitor": v.visitor,
+                        "req": { "method": "POST", "scheme": "https", "path": "/-/hand", "version": "HTTP/2", "body_bytes": piece.len() },
+                        "resp": { "status": 204 },
+                        "route": { "site": v.site, "handler": "hand", "detail": "piece" },
+                        "hand": piece.replace("VIEW", &view),
+                    });
+                    tx.execute(
+                        "INSERT INTO hand_pieces (id, ts, node, site, visitor, view, seq, conn_id, raw) \
+                         VALUES (?1, ?2, 'ash', ?3, ?4, ?5, ?6, NULL, ?7)",
+                        rusqlite::params![id, ts, v.site, v.visitor, view, n as i64, raw.to_string()],
+                    )?;
+                }
+                let first = v.started + 300_000;
+                let last = first + made.pieces.last().map_or(0, |p| p.0) * 1000;
+                tx.execute(
+                    "INSERT INTO hands (visitor, view, site, path, visit_id, first_ts, last_ts, verdict, note, pieces, events, \
+                     dropped, unread, webdriver, framed, width, height, doc_height, open_ms, visible_ms, moves, move_ms, \
+                     distance, presses, touches, touch_moves, wheels, keys, scrolls, scrolls_alone, depth, untrusted) \
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 0, 0, ?12, 0, ?13, ?14, ?15, ?16, ?16, ?17, ?18, ?19, \
+                     ?20, ?21, ?22, ?23, 0, ?24, ?25, ?26, 0)",
+                    rusqlite::params![
+                        v.visitor,
+                        view,
+                        v.site,
+                        path,
+                        v.id,
+                        first,
+                        last,
+                        made.verdict,
+                        made.note,
+                        made.pieces.len() as i64,
+                        made.events,
+                        automated,
+                        made.width,
+                        made.height,
+                        made.doc_height,
+                        stay_ms,
+                        made.moves,
+                        made.move_ms,
+                        made.distance,
+                        made.presses,
+                        made.touches,
+                        made.touch_moves,
+                        made.wheels,
+                        made.scrolls,
+                        if what == Recorded::Scrolled { made.scrolls } else { 0 },
+                        made.depth,
+                    ],
+                )?;
+                tx.execute(
+                    "UPDATE visits SET last_ts = max(last_ts, ?2) WHERE id = ?1",
+                    rusqlite::params![v.id, last],
+                )?;
+                if what == Recorded::Hand && !v.phone && self.summary.hand_visit.is_empty() {
+                    self.summary.hand_visit.clone_from(&v.id);
+                }
+            }
+            tx.execute(
+                "UPDATE visits SET agent_class = ?2, agent_name = NULL, why = ?3, views = ?4, hand = ?5, automated = ?6 \
+                 WHERE id = ?1",
+                rusqlite::params![
+                    v.id,
+                    class,
+                    why,
+                    what != Recorded::Nothing,
+                    what == Recorded::Hand,
+                    automated
+                ],
+            )?;
+            tx.execute(
+                "UPDATE requests SET agent_class = ?2, agent_name = NULL WHERE visit_id = ?1 AND agent_class IN ('human', 'automated')",
+                rusqlite::params![v.id, class],
+            )?;
+        }
+        self.summary.pretender_visit = tx
+            .query_row(
+                "SELECT id FROM visits WHERE agent_class = 'pretender' ORDER BY started_ts DESC LIMIT 1",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap_or_default();
+
+        // How long each connection that carried requests stayed open.
+        tx.execute_batch(
+            "INSERT INTO closes (conn_id, ts, day, node, outcome, requests, duration_us, bytes_in, error, raw) \
+             SELECT conn_id, min(ts), min(day), min(node), 'closed', count(*), \
+               max(ts) - min(ts) + 2000000 + (length(conn_id) + count(*)) * 1700000, count(*) * 420, NULL, '{}' \
+             FROM requests WHERE conn_id IS NOT NULL AND conn_id != '' GROUP BY conn_id;",
+        )?;
+        Ok(())
+    }
+}
+
+/// What a page view's recorder reports in the fixture.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Recorded {
+    /// A pointer or a finger moved.
+    Hand,
+    /// The page was open and nothing happened.
+    Still,
+    /// The page scrolled with no input.
+    Scrolled,
+    /// The browser said software was driving it, and the pointer went in a straight line.
+    Automated,
+    /// No recording came from the page.
+    Nothing,
+}
+
+/// One page view's recording as the analysis would describe it, with the pieces it was
+/// measured from: `(ms after the recorder started, piece)`. `VIEW` in a piece stands for the
+/// page view's mark.
+struct Recording {
+    verdict: &'static str,
+    note: String,
+    pieces: Vec<(i64, String)>,
+    events: i64,
+    width: i64,
+    height: i64,
+    doc_height: i64,
+    moves: i64,
+    move_ms: i64,
+    distance: i64,
+    presses: i64,
+    touches: i64,
+    touch_moves: i64,
+    wheels: i64,
+    scrolls: i64,
+    depth: i64,
+}
+
+fn times(n: i64) -> String {
+    match n {
+        1 => "once".into(),
+        2 => "twice".into(),
+        n => format!("{n} times"),
+    }
+}
+
+/// The events of a piece as the recorder writes them: the clock, the pointer and the scroll
+/// position in tenths, each event carrying its change since the one before.
+struct Events {
+    text: String,
+    at: i64,
+    last: i64,
+    x: i64,
+    y: i64,
+    px: i64,
+    py: i64,
+    scroll: i64,
+    last_scroll: i64,
+    /// The furthest the page can scroll.
+    deepest: i64,
+    /// The window: a pointer or a finger is never outside it.
+    width: i64,
+    height: i64,
+    count: i64,
+    scrolls: i64,
+    /// How far the pointer went, in tenths of a pixel.
+    travelled: f64,
+}
+
+impl Events {
+    fn put(&mut self, letter: char, rest: &str) {
+        if !self.text.is_empty() {
+            self.text.push(';');
+        }
+        self.text
+            .push_str(&format!("{letter}{}{rest}", self.at - self.last));
+        self.last = self.at;
+        self.count += 1;
+    }
+
+    /// An event at the current position. `moved` adds the way there to the pointer's travel.
+    fn point(&mut self, letter: char, more: &str, moved: bool) {
+        self.x = self.x.clamp(0, self.width);
+        self.y = self.y.clamp(0, self.height);
+        let (dx, dy) = (self.x - self.px, self.y - self.py);
+        if moved && (self.px != 0 || self.py != 0) {
+            self.travelled += ((dx * dx + dy * dy) as f64).sqrt();
+        }
+        (self.px, self.py) = (self.x, self.y);
+        self.put(letter, &format!(",{dx},{dy}{more}"));
+    }
+
+    fn scrolled(&mut self, by: i64) {
+        self.scroll = (self.scroll + by).clamp(0, self.deepest.max(0));
+        let rest = format!(",0,{}", self.scroll - self.last_scroll);
+        self.last_scroll = self.scroll;
+        self.put('S', &rest);
+        self.scrolls += 1;
+    }
+}
+
+/// Builds a recording the way the recorder writes one: every number a whole count of tenths,
+/// each event's time and position the change since the one before.
+fn recording(rng: &mut Rng, path: &str, what: Recorded, phone: bool, stay_ms: i64) -> Recording {
+    let (width, height) = if phone { (390, 844) } else { (1440, 900) };
+    let doc_height = height * rng.range(2, 9);
+    let head = |number: usize, sent_ms: i64, base: i64| {
+        format!(
+            r#"{{"v":1,"p":"VIEW","n":{number},"u":{},"t":{sent_ms},"b":{base},"dh":{}"#,
+            Value::String(path.to_string()),
+            doc_height * 10
+        )
+    };
+    let mut rec = Recording {
+        verdict: "still",
+        note: String::new(),
+        pieces: vec![(
+            0,
+            format!(
+                r#"{},"w":{},"h":{},"sx":0,"sy":0,"wd":{},"vs":1,"fr":0}}"#,
+                head(0, 350, 0),
+                width * 10,
+                height * 10,
+                i64::from(what == Recorded::Automated)
+            ),
+        )],
+        events: 0,
+        width,
+        height,
+        doc_height,
+        moves: 0,
+        move_ms: 0,
+        distance: 0,
+        presses: 0,
+        touches: 0,
+        touch_moves: 0,
+        wheels: 0,
+        scrolls: 0,
+        depth: (height * 100 / doc_height).min(100),
+    };
+    let mut e = Events {
+        text: String::new(),
+        at: 6_000 + rng.range(0, 25_000),
+        last: 0,
+        x: rng.range(width * 2, width * 8),
+        y: rng.range(height * 2, height * 8),
+        px: 0,
+        py: 0,
+        scroll: 0,
+        last_scroll: 0,
+        deepest: (doc_height - height) * 10,
+        width: width * 10,
+        height: height * 10,
+        count: 0,
+        scrolls: 0,
+        travelled: 0.0,
+    };
+    match what {
+        Recorded::Still | Recorded::Nothing => {}
+        Recorded::Scrolled => {
+            for _ in 0..rng.range(3, 8) {
+                e.at += 10_000 + rng.range(0, 5_000);
+                e.scrolled(height * 10);
+            }
+        }
+        Recorded::Automated => {
+            let (from_x, from_y) = (e.x, e.y);
+            let (to_x, to_y) = (rng.range(1_000, width * 9), rng.range(1_000, height * 8));
+            for step in 0..=20 {
+                e.at += 160;
+                e.x = from_x + (to_x - from_x) * step / 20;
+                e.y = from_y + (to_y - from_y) * step / 20;
+                e.point('M', "", true);
+                rec.moves += 1;
+                rec.move_ms += 16;
+            }
+            e.at += 500;
+            e.point('D', ",0", false);
+            rec.presses += 1;
+            e.at += 300;
+            e.point('U', ",0", false);
+        }
+        Recorded::Hand if phone => {
+            for _ in 0..rng.range(2, 6) {
+                e.at += 6_000 + rng.range(0, 40_000);
+                e.x = rng.range(width * 3, width * 7);
+                e.y = rng.range(height * 5, height * 8);
+                e.point('T', ",1", false);
+                rec.touches += 1;
+                let mut speed = 300 + rng.range(0, 500);
+                for _ in 0..rng.range(8, 22) {
+                    e.at += 160 + rng.range(0, 20);
+                    e.x += rng.range(-12, 13);
+                    e.y -= speed;
+                    speed = speed * 9 / 10 + rng.range(0, 30);
+                    e.point('V', "", false);
+                    rec.touch_moves += 1;
+                    rec.move_ms += 17;
+                    e.at += 10;
+                    e.scrolled(speed);
+                }
+                e.at += 300;
+                e.put('E', ",0");
+            }
+        }
+        Recorded::Hand => {
+            for _ in 0..rng.range(2, 6) {
+                e.at += 4_000 + rng.range(0, 30_000);
+                let (from_x, from_y) = (e.x, e.y);
+                let (to_x, to_y) = (
+                    rng.range(600, width * 10 - 600),
+                    rng.range(600, height * 10 - 600),
+                );
+                let bend = rng.range(-1_500, 1_500) as f64;
+                let samples = rng.range(24, 74);
+                for step in 1..=samples {
+                    let t = step as f64 / samples as f64;
+                    let eased = t * t * (3.0 - 2.0 * t);
+                    let arc = 4.0 * t * (1.0 - t) * bend;
+                    let pause = 60 + rng.range(0, 60);
+                    e.at += pause;
+                    e.x = from_x
+                        + ((to_x - from_x) as f64 * eased + arc / 3.0) as i64
+                        + rng.range(-6, 7);
+                    e.y = from_y + ((to_y - from_y) as f64 * eased + arc) as i64 + rng.range(-6, 7);
+                    e.point(if step % 3 == 0 { 'm' } else { 'M' }, "", true);
+                    rec.moves += 1;
+                    rec.move_ms += pause / 10;
+                }
+                if rng.chance(0.3) {
+                    e.at += 900 + rng.range(0, 3_000);
+                    e.point('D', ",0", false);
+                    rec.presses += 1;
+                    e.at += 700 + rng.range(0, 600);
+                    e.point('U', ",0", false);
+                }
+                for _ in 0..rng.range(3, 15) {
+                    e.at += 300 + rng.range(0, 1_500);
+                    e.put('W', ",0,1000,0");
+                    rec.wheels += 1;
+                    for glide in [600, 300, 100] {
+                        e.at += 160;
+                        e.scrolled(glide);
+                    }
+                }
+            }
+        }
+    }
+    rec.events = e.count;
+    rec.scrolls = e.scrolls;
+    let (travelled, scroll, at, last, text) = (e.travelled, e.scroll, e.at, e.last, e.text);
+    rec.distance = (travelled / 10.0).round() as i64;
+    rec.depth = ((scroll / 10 + height) * 100 / doc_height).clamp(rec.depth, 100);
+    let events_end_ms = at / 10 + 400;
+    let stay_ms = stay_ms.max(events_end_ms + 500);
+    if !text.is_empty() {
+        rec.pieces.push((
+            events_end_ms,
+            format!(r#"{},"e":"{text}"}}"#, head(1, events_end_ms, 0)),
+        ));
+    }
+    let number = rec.pieces.len();
+    rec.pieces.push((
+        stay_ms,
+        format!(
+            r#"{},"e":"H{}","end":1}}"#,
+            head(number, stay_ms, last),
+            stay_ms * 10 - last
+        ),
+    ));
+    rec.events += 1;
+    let did = {
+        let mut parts = Vec::new();
+        if rec.moves > 0 {
+            parts.push(format!(
+                "pointer moved {} over {} px",
+                if rec.move_ms < 950 {
+                    "under a second".to_string()
+                } else {
+                    format!("{:.0} s", rec.move_ms as f64 / 1000.0)
+                },
+                crate::fmt::int(rec.distance)
+            ));
+        }
+        if rec.touches > 0 {
+            parts.push(format!("touched {}", times(rec.touches)));
+        }
+        if rec.wheels > 0 {
+            parts.push(format!("wheel turned {}", times(rec.wheels)));
+        }
+        if rec.presses > 0 {
+            parts.push(format!("clicked {}", times(rec.presses)));
+        }
+        parts.join(", ")
+    };
+    (rec.verdict, rec.note) = match what {
+        Recorded::Hand => ("hand", did),
+        Recorded::Automated => (
+            "automated",
+            format!("its browser says software is driving it ({did})"),
+        ),
+        Recorded::Scrolled => (
+            "scrolled",
+            format!(
+                "page scrolled {} with nothing pressed, turned or touched",
+                times(rec.scrolls)
+            ),
+        ),
+        _ => (
+            "still",
+            format!("page open {:.0} s, nothing moved", stay_ms as f64 / 1000.0),
+        ),
+    };
+    rec
 }

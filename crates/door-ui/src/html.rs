@@ -7,10 +7,10 @@ use crate::fmt::{ago, esc, int, url};
 
 pub const CSS: &str = r#"
 :root{--bg:#f4f4f1;--card:#fff;--text:#17181b;--muted:#62666e;--faint:#8b8f97;--line:#e3e3de;--soft:#ecece7;
---accent:#2b5fe3;--people:#2b5fe3;--machine:#a6a9b0;--ai-user:#5b21b6;--ai-search:#8b5cf6;--ai-train:#c4b0fa;
+--accent:#2b5fe3;--people:#2b5fe3;--browser:#0b8bb5;--machine:#a6a9b0;--ai-user:#5b21b6;--ai-search:#8b5cf6;--ai-train:#c4b0fa;
 --preview:#13897c;--ai:#7b1fa2;--probe:#e8590c;--bad:#c2341f;--good:#17803d;--radius:14px;color-scheme:light dark}
 @media (prefers-color-scheme:dark){:root{--bg:#0f1012;--card:#1a1b1f;--text:#ecedf0;--muted:#a3a7af;--faint:#767a83;
---line:#2a2c32;--soft:#24262b;--accent:#7aa2ff;--people:#7aa2ff;--machine:#5d6169;--ai-user:#d4c2ff;--ai-search:#a184f5;
+--line:#2a2c32;--soft:#24262b;--accent:#7aa2ff;--people:#7aa2ff;--browser:#58c4e6;--machine:#5d6169;--ai-user:#d4c2ff;--ai-search:#a184f5;
 --ai-train:#6446c0;--preview:#3fc7b4;--ai:#b24bd6;--probe:#e76624;--bad:#ff7a66;--good:#4bd683}}
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%}
@@ -73,9 +73,9 @@ a.tile:hover{text-decoration:none;border-color:var(--faint)}
 .axis{stroke:var(--faint);stroke-width:1}
 .hit{fill:transparent}.hit:hover{fill:var(--text);fill-opacity:.06}
 .track{fill:var(--soft)}
-.f-people{fill:var(--people)}.f-machine{fill:var(--machine)}.f-ai-user{fill:var(--ai-user)}.f-ai-search{fill:var(--ai-search)}
+.f-people{fill:var(--people)}.f-browser{fill:var(--browser)}.f-machine{fill:var(--machine)}.f-ai-user{fill:var(--ai-user)}.f-ai-search{fill:var(--ai-search)}
 .f-ai-train{fill:var(--ai-train)}.f-preview{fill:var(--preview)}.f-bad{fill:var(--bad)}.f-good{fill:var(--good)}
-.b-people{background:var(--people)}.b-machine{background:var(--machine)}.b-ai-user{background:var(--ai-user)}.b-ai-search{background:var(--ai-search)}
+.b-people{background:var(--people)}.b-browser{background:var(--browser)}.b-machine{background:var(--machine)}.b-ai-user{background:var(--ai-user)}.b-ai-search{background:var(--ai-search)}
 .b-ai-train{background:var(--ai-train)}
 .f-c2{fill:color-mix(in srgb,var(--people) 50%,var(--card))}.f-c3{fill:color-mix(in srgb,var(--people) 35%,var(--card))}
 .b-c2{background:color-mix(in srgb,var(--people) 50%,var(--card))}.b-c3{background:color-mix(in srgb,var(--people) 35%,var(--card))}.b-preview{background:var(--preview)}.b-bad{background:var(--bad)}.b-good{background:var(--good)}
@@ -99,7 +99,7 @@ svg.key{width:24px;height:10px;margin-right:6px;flex:none;overflow:visible}
 .lg{stroke:var(--line);stroke-width:1;vector-effect:non-scaling-stroke}
 .la{stroke:var(--faint);stroke-width:1;vector-effect:non-scaling-stroke}
 .ln{fill:none;stroke-width:2;stroke-linejoin:round;stroke-linecap:round;vector-effect:non-scaling-stroke}
-.ln-all{stroke:var(--text);stroke-width:2.5}.ln-people{stroke:var(--people)}
+.ln-all{stroke:var(--text);stroke-width:2.5}.ln-people{stroke:var(--people)}.ln-browser{stroke:var(--browser);stroke-dasharray:10 3 2 3}
 .ln-ai{stroke:var(--ai);stroke-dasharray:7 4}.ln-other{stroke:var(--machine);stroke-width:3;stroke-dasharray:.1 4.5}
 .ln-probe{stroke:var(--probe);stroke-dasharray:3 3}
 .yv{position:absolute;right:100%;padding-right:6px;font-size:11.5px;line-height:1;color:var(--faint);transform:translateY(-50%);white-space:nowrap;font-variant-numeric:tabular-nums}
@@ -109,7 +109,7 @@ svg.key{width:24px;height:10px;margin-right:6px;flex:none;overflow:visible}
 .xa span:first-child{justify-content:flex-start}@media (max-width:479px){.xa .m{visibility:hidden}}.xa span:last-child{justify-content:flex-end}
 .lc .x{position:absolute;top:0;bottom:0;width:1px;background:var(--muted);pointer-events:none;display:none}
 .lc .pt{position:absolute;width:9px;height:9px;margin:-4.5px 0 0 -4.5px;border-radius:50%;border:2px solid var(--card);pointer-events:none;display:none;box-sizing:content-box}
-.pt-all{background:var(--text)}.pt-people{background:var(--people)}.pt-ai{background:var(--ai)}.pt-other{background:var(--machine)}.pt-probe{background:var(--probe)}
+.pt-all{background:var(--text)}.pt-people{background:var(--people)}.pt-browser{background:var(--browser)}.pt-ai{background:var(--ai)}.pt-other{background:var(--machine)}.pt-probe{background:var(--probe)}
 .lc .tip{position:absolute;top:0;z-index:5;background:var(--card);border:1px solid var(--line);border-radius:10px;box-shadow:0 6px 20px rgba(0,0,0,.16);padding:8px 10px;font-size:13px;line-height:1.35;pointer-events:none;display:none;min-width:150px;white-space:nowrap}
 .lc.sm .tip{top:-6px}
 .tip .tt{color:var(--muted);font-size:12px;margin-bottom:4px}
@@ -197,6 +197,33 @@ footer{max-width:1180px;margin:0 auto;padding:18px 16px 40px;color:var(--faint);
 .cols{grid-template-columns:repeat(2,minmax(0,1fr))}.cols>.wide{grid-column:1/-1}.doms{grid-template-columns:repeat(3,minmax(0,1fr))}
 dl.kv{grid-template-columns:repeat(2,minmax(0,1fr));column-gap:28px}dl.kv>div:nth-child(2){border-top:0}h1{font-size:30px}}
 @media (min-width:1100px){.tiles{grid-template-columns:repeat(6,minmax(0,1fr))}.tiles.four{grid-template-columns:repeat(4,minmax(0,1fr))}}
+.hd{margin:6px 0 22px;padding-top:12px;border-top:1px solid var(--line)}
+.hd:first-child{border-top:0;padding-top:0}
+.hd-head{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center}
+svg.hd-win{display:block;width:100%;height:auto;max-height:340px;margin:8px 0}
+.hd-frame{fill:var(--soft);stroke:var(--line);stroke-width:1;vector-effect:non-scaling-stroke}
+.hd-path{fill:none;stroke:var(--people);stroke-width:1.75;stroke-linejoin:round;stroke-linecap:round;vector-effect:non-scaling-stroke}
+.hd-touch{stroke:var(--preview);stroke-width:3}
+.hd-fake{stroke:var(--bad);stroke-dasharray:5 4}
+.hd-press{fill:var(--probe);fill-opacity:.75}
+.hd-dot{fill:var(--text);display:none}
+.hd.playing .hd-dot{display:block}
+.hd-play{font:inherit;font-size:14px;padding:6px 14px;border-radius:999px;border:1px solid var(--line);background:var(--card);color:var(--text);cursor:pointer}
+.hd-play:hover{border-color:var(--accent)}
+svg.hd-time{display:block;width:100%;height:76px;margin-top:10px}
+.hd-rule{stroke:var(--line);stroke-width:1;vector-effect:non-scaling-stroke}
+.hd-scroll{fill:none;stroke:var(--text);stroke-width:1.5;vector-effect:non-scaling-stroke}
+.hd-moving{fill:var(--people)}.hd-touch-fill{fill:var(--preview)}.hd-fake-fill{fill:var(--bad)}
+.hd-wheel{fill:var(--ai)}.hd-key{fill:var(--probe)}.hd-hidden{fill:var(--text);fill-opacity:.08}
+.hd-keyrow{display:flex;flex-wrap:wrap;gap:4px 14px}
+.hd-k{display:inline-block;width:14px;height:8px;margin-right:5px;border-radius:2px;vertical-align:baseline}
+.hd-k-scroll{height:2px;background:var(--text);vertical-align:middle}.hd-k-move{background:var(--people)}
+.hd-k-wheel{background:var(--ai)}.hd-k-key{background:var(--probe)}.hd-k-hidden{background:var(--text);opacity:.15}
+.hd-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:14px}
+.hd-cell{display:block;color:inherit;min-width:0}
+.hd-cell:hover{text-decoration:none}
+.hd-cell svg.hd-win{max-height:150px;margin:0 0 6px}
+.hd-cell .mono{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 "#;
 
 pub const JS: &str = r#"
@@ -228,7 +255,7 @@ document.querySelectorAll("figure.lc").forEach(function(f){
   var plot=f.querySelector(".plot"),s0=+f.getAttribute("data-s"),b=+f.getAttribute("data-b"),m=+f.getAttribute("data-m")||1;
   var ls=[].map.call(f.querySelectorAll("path[data-v]"),function(e){
     return{k:e.getAttribute("data-k"),n:e.getAttribute("data-n"),v:e.getAttribute("data-v").split(",").map(Number)}});
-  var O={all:0,people:1,ai:2,other:3,probe:4};ls.sort(function(a,c){return O[a.k]-O[c.k]});
+  var O={all:0,people:1,browser:2,ai:3,other:4,probe:5};ls.sort(function(a,c){return O[a.k]-O[c.k]});
   var n=ls.length?ls[0].v.length:0,cur=-1;if(!n)return;
   function el(c,t){var e=document.createElement(t||"div");e.className=c;plot.appendChild(e);return e}
   var x=el("x"),tip=el("tip");
@@ -265,12 +292,28 @@ document.addEventListener("click",function(e){
 var ta=document.querySelector("textarea[name=sql]");
 if(ta)ta.addEventListener("keydown",function(e){if(e.key==="Enter"&&(e.metaKey||e.ctrlKey)){e.preventDefault();ta.form.submit();}});
 })();
+document.addEventListener("click",function(e){
+  var b=e.target.closest?e.target.closest(".hd-play"):null;if(!b)return;
+  var f=b.closest(".hd"),d=f.querySelector(".hd-dot");
+  var p=(f.getAttribute("data-play")||"").split(";").map(function(s){return s.split(",").map(Number)});
+  if(!d||p.length<2||f.classList.contains("playing"))return;
+  f.classList.add("playing");
+  var T=p[p.length-1][0]||1,k=Math.max(1,T/20000),t0=performance.now(),i=0;
+  function step(now){
+    var t=(now-t0)*k;while(i<p.length-2&&p[i+1][0]<=t)i++;
+    var a=p[i],c=p[i+1],u=c[0]>a[0]?Math.min(1,Math.max(0,(t-a[0])/(c[0]-a[0]))):1;
+    d.setAttribute("cx",a[1]+(c[1]-a[1])*u);d.setAttribute("cy",a[2]+(c[2]-a[2])*u);
+    if(t<T+400)requestAnimationFrame(step);else f.classList.remove("playing");
+  }
+  requestAnimationFrame(step);
+});
 "#;
 
 /// Which header link is highlighted.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Nav {
     Overview,
+    People,
     Visits,
     Machines,
     Connections,
@@ -310,6 +353,7 @@ pub fn page(frame: &Frame<'_>, nav: Nav, page_title: &str, body: &str) -> String
     );
     let links = [
         (Nav::Overview, "/", "Overview"),
+        (Nav::People, "/hands", "People"),
         (Nav::Visits, "/visits", "Visits"),
         (Nav::Machines, "/machines", "Machines"),
         (Nav::Connections, "/connections", "Connections"),
@@ -321,7 +365,9 @@ pub fn page(frame: &Frame<'_>, nav: Nav, page_title: &str, body: &str) -> String
             h,
             "<a href=\"{href}?range={r}{}\"{}>{label}</a>",
             match (frame.site, n) {
-                (Some(s), Nav::Visits | Nav::Trouble) => format!("&amp;site={}", url(s)),
+                (Some(s), Nav::Visits | Nav::Trouble | Nav::People) => {
+                    format!("&amp;site={}", url(s))
+                }
                 _ => String::new(),
             },
             if n == nav { " class=\"on\"" } else { "" }
@@ -435,6 +481,7 @@ pub fn range_switch(base: &str, current: Range) -> String {
 pub fn color(agent_class: Option<&str>) -> &'static str {
     match agent_class {
         Some("human") => "people",
+        Some("browser") => "browser",
         Some("ai_user") => "ai-user",
         Some("ai_search") => "ai-search",
         Some("ai_train") => "ai-train",
@@ -447,6 +494,9 @@ pub fn color(agent_class: Option<&str>) -> &'static str {
 pub fn kind_label(agent_class: Option<&str>) -> &'static str {
     match agent_class {
         Some("human") => "Person",
+        Some("browser") => "Browser, no hand seen",
+        Some("automated") => "Automated browser",
+        Some("pretender") => "Pretender",
         Some("ai_user") => "AI fetching for someone",
         Some("ai_search") => "AI search indexer",
         Some("ai_train") => "AI training crawler",
@@ -459,16 +509,35 @@ pub fn kind_label(agent_class: Option<&str>) -> &'static str {
     }
 }
 
-/// A coloured badge naming the visitor: the agent name when known, else its kind.
+/// What a visitor kind means, for the kinds whose name alone does not say.
+pub fn kind_meaning(agent_class: Option<&str>) -> &'static str {
+    match agent_class {
+        Some("human") => {
+            "A browser in which a hand was seen: the pointer moved, a finger touched, the wheel turned or a scroll key was pressed"
+        }
+        Some("browser") => "A browser that connects like one, on whose pages no hand was seen",
+        Some("automated") => {
+            "A browser that says software is driving it, or whose pointer events a script made"
+        }
+        Some("pretender") => "Says it is a browser and connects like something else",
+        other => kind_label(other),
+    }
+}
+
+/// A coloured badge naming the visitor: the agent name when known, else its kind. A visitor
+/// that says it is a browser is named by what it turned out to be.
 pub fn tag(agent_class: Option<&str>, agent_name: Option<&str>) -> String {
     let label = match (agent_class, agent_name) {
-        (Some("human"), _) => "Person".to_string(),
+        (Some("pretender"), Some(n)) => format!("Pretender: {n}"),
+        (Some("human" | "browser" | "automated" | "pretender"), _) => {
+            kind_label(agent_class).to_string()
+        }
         (_, Some(n)) => n.to_string(),
         (c, None) => kind_label(c).to_string(),
     };
     format!(
         "<span class=\"tag\" title=\"{}\"><i class=\"b-{}\"></i>{}</span>",
-        kind_label(agent_class),
+        kind_meaning(agent_class),
         color(agent_class),
         esc(&label)
     )
@@ -524,8 +593,9 @@ pub fn visitor_mark(v: &str) -> String {
 
 /// The plain-words caveat shown once on a page that counts people over a span of time.
 pub fn people_note() -> String {
-    "<p class=\"small muted\">People are counted per day: someone who comes back on another day \
-     counts again, because nothing that identifies them is kept.</p>"
+    "<p class=\"small muted\">A person is a browser in which a hand was seen: the pointer moved, a finger \
+     touched, the wheel turned or a scroll key was pressed. People are counted per day: someone who comes \
+     back on another day counts again, because nothing that identifies them is kept.</p>"
         .to_string()
 }
 

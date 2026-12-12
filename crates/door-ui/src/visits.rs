@@ -9,9 +9,20 @@ use crate::fmt::{self, esc, int, url};
 use crate::html::{self, card, empty, kv};
 
 /// The visitor-kind filter: (key, label, SQL condition on `agent_class`).
-pub const KINDS: [(&str, &str, &str); 7] = [
+pub const KINDS: [(&str, &str, &str); 10] = [
     ("all", "Everyone", "1"),
     ("people", "People", "agent_class = 'human'"),
+    (
+        "browser",
+        "Browsers, no hand seen",
+        "agent_class = 'browser'",
+    ),
+    ("pretender", "Pretenders", "agent_class = 'pretender'"),
+    (
+        "automated",
+        "Automated browsers",
+        "agent_class = 'automated'",
+    ),
     ("ai_user", "AI for someone", "agent_class = 'ai_user'"),
     ("ai_search", "AI search", "agent_class = 'ai_search'"),
     ("ai_train", "AI training", "agent_class = 'ai_train'"),
@@ -19,7 +30,7 @@ pub const KINDS: [(&str, &str, &str); 7] = [
     (
         "other",
         "Other machines",
-        "(agent_class IS NULL OR agent_class NOT IN ('human','ai_user','ai_search','ai_train','preview'))",
+        "(agent_class IS NULL OR agent_class NOT IN ('human','browser','pretender','automated','ai_user','ai_search','ai_train','preview'))",
     ),
 ];
 
@@ -89,6 +100,25 @@ struct VisitRow {
     device: Option<String>,
     crawler_verdict: Option<String>,
     crawler_operator: Option<String>,
+    /// Why a visit that says it is a browser is the kind it is.
+    why: Option<String>,
+}
+
+/// A visit that says it is a browser, whatever it turned out to be.
+fn says_browser(agent_class: Option<&str>) -> bool {
+    matches!(
+        agent_class,
+        Some("human" | "browser" | "automated" | "pretender")
+    )
+}
+
+/// The text with its first letter in upper case.
+fn capitalized(text: &str) -> String {
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    }
 }
 
 pub fn list(
@@ -120,8 +150,8 @@ pub fn list(
         &format!(
             "SELECT id, site, agent_class, agent_name, started_ts, last_ts, requests, pages, entry_path, \
              entry_referer_host, utm_source, country, city, browser, os, device, crawler_verdict, \
-             (SELECT crawler_operator FROM requests WHERE visit_id = visits.id AND crawler_operator IS NOT NULL LIMIT 1) \
-             FROM visits \
+             (SELECT crawler_operator FROM requests WHERE visit_id = visits.id AND crawler_operator IS NOT NULL LIMIT 1), \
+             why FROM visits \
              WHERE {filter} AND (?7 IS NULL OR started_ts < ?7) ORDER BY started_ts DESC LIMIT 101"
         ),
         params![w.start, w.end, f.site, f.agent, f.from, f.path, f.before],
@@ -145,6 +175,7 @@ pub fn list(
                 device: s(r, 15),
                 crawler_verdict: s(r, 16),
                 crawler_operator: s(r, 17),
+                why: s(r, 18),
             })
         },
     )?;
@@ -249,9 +280,15 @@ pub fn list(
             .into_iter()
             .flatten()
             .collect();
-            if v.agent_class.as_deref() == Some("human") && !dev.is_empty() {
+            if says_browser(v.agent_class.as_deref()) && !dev.is_empty() {
                 who.push(esc(&dev.join(" · ")));
             }
+            let why = v
+                .why
+                .as_deref()
+                .filter(|_| says_browser(v.agent_class.as_deref()))
+                .map(|w| format!("<div class=\"who muted\">{}</div>", esc(&capitalized(w))))
+                .unwrap_or_default();
             let mut what = format!(
                 "{} {}",
                 int(v.pages),
@@ -272,7 +309,7 @@ pub fn list(
             let _ = write!(
                 body,
                 "<li><div class=\"when\">{}</div><div class=\"what\"><div class=\"p\"><a href=\"/visits/{}\">{}</a>{}</div>\
-                 <div class=\"who\">{tag} {}</div><div class=\"who\">{what}</div></div></li>",
+                 <div class=\"who\">{tag} {}</div>{why}<div class=\"who\">{what}</div></div></li>",
                 fmt::ago_el(now, v.started),
                 url(&v.id),
                 esc(&fmt::clip(
@@ -386,12 +423,31 @@ pub fn detail(conn: &Connection, id: &str, now: i64) -> Result<(String, String),
          MAX(http_version), MAX(h2_fingerprint), MAX(syn_ttl), MAX(syn_window), MAX(syn_mss), MAX(syn_options), MAX(ua), \
          MAX(timezone), COUNT(DISTINCT conn_id), MAX(sni), MAX(lat), MAX(lon), MIN(visitor), MAX(crawler_operator), \
          CASE MAX(CASE crawler_verdict WHEN 'impostor' THEN 3 WHEN 'real' THEN 2 WHEN 'unchecked' THEN 1 END) \
-           WHEN 3 THEN 'impostor' WHEN 2 THEN 'real' WHEN 1 THEN 'unchecked' END \
+           WHEN 3 THEN 'impostor' WHEN 2 THEN 'real' WHEN 1 THEN 'unchecked' END, \
+         MAX(tls_handshake_us), MIN(min_rtt_us), \
+         (SELECT software FROM requests r WHERE r.visit_id = ?1 AND software IS NOT NULL \
+            ORDER BY claim IN ('other', 'none') DESC, ts LIMIT 1) \
          FROM requests WHERE visit_id = ?1",
         params![id],
-        |r| Ok((0..37).map(|i| s(r, i)).collect::<Vec<Option<String>>>()),
+        |r| Ok((0..40).map(|i| s(r, i)).collect::<Vec<Option<String>>>()),
     )?
     .unwrap_or_default();
+    // Why it is the kind it is, and how its connections compared with what it says.
+    let (why, claim, via) = db::one(
+        conn,
+        "SELECT why, claim, via FROM visits WHERE id = ?1",
+        params![id],
+        |r| Ok((s(r, 0), s(r, 1), s(r, 2))),
+    )?
+    .unwrap_or_default();
+    let open = db::one(
+        conn,
+        "SELECT MAX(duration_us), COUNT(*) FROM closes WHERE conn_id IN \
+         (SELECT DISTINCT conn_id FROM requests WHERE visit_id = ?1)",
+        params![id],
+        |r| Ok((n(r, 0), z(r, 1))),
+    )?
+    .unwrap_or((None, 0));
     let visit = db::one(
         conn,
         "SELECT site, agent_class, agent_name, started_ts, last_ts, requests, pages, entry_referer, utm_source, utm_campaign, loaded_assets \
@@ -445,15 +501,20 @@ pub fn detail(conn: &Connection, id: &str, now: i64) -> Result<(String, String),
     let requests = v_requests.unwrap_or(reqs.len() as i64);
 
     let place = html::place(g(3).as_deref(), g(4).as_deref(), g(5).as_deref());
-    let title = match class.as_deref() {
-        Some("human") => match &place {
-            Some(p) => format!(
-                "A person in {}",
-                p.trim_start_matches(|c: char| !c.is_ascii_alphanumeric())
-            ),
-            None => "A person".to_string(),
-        },
-        _ => name
+    let what = match class.as_deref() {
+        Some("human") => Some("A person"),
+        Some("browser") => Some("A browser"),
+        Some("automated") => Some("An automated browser"),
+        Some("pretender") => Some("A pretender"),
+        _ => None,
+    };
+    let title = match (what, &place) {
+        (Some(what), Some(p)) => format!(
+            "{what} in {}",
+            p.trim_start_matches(|c: char| !c.is_ascii_alphanumeric())
+        ),
+        (Some(what), None) => what.to_string(),
+        (None, _) => name
             .clone()
             .unwrap_or_else(|| html::kind_label(class.as_deref()).to_string()),
     };
@@ -509,6 +570,11 @@ pub fn detail(conn: &Connection, id: &str, now: i64) -> Result<(String, String),
         (
             "Kind",
             Some(html::agent_tag(class.as_deref(), name.as_deref(), g(36).as_deref(), g(35).as_deref())),
+        ),
+        (
+            "Why",
+            why.filter(|_| says_browser(class.as_deref()))
+                .map(|w| esc(&format!("{}.", capitalized(&w)))),
         ),
         ("Place", place.map(|p| esc(&p))),
         ("Time zone", g(29).map(|t| esc(&t))),
@@ -572,7 +638,56 @@ pub fn detail(conn: &Connection, id: &str, now: i64) -> Result<(String, String),
                 .unwrap_or_default()
         )),
     };
+    let software = g(39);
+    let connects_like = match (claim.as_deref(), software.as_deref()) {
+        (Some("match"), Some(sw)) => Some(format!("{}, the browser it names", esc(sw))),
+        (Some("match"), None) => Some("the browser it names".to_string()),
+        (Some("other"), Some(sw)) => Some(format!(
+            "<span class=\"warn\">{}, which is not the browser it names</span>",
+            esc(sw)
+        )),
+        (Some("none"), Some(sw)) => Some(format!(
+            "<span class=\"warn\">{}, not a browser</span>",
+            esc(sw)
+        )),
+        (Some("other" | "none"), None) => {
+            Some("<span class=\"warn\">no browser this server knows</span>".to_string())
+        }
+        (_, sw) => sw.map(esc),
+    };
+    let timing = match (
+        g(37).and_then(|v| v.parse::<i64>().ok()),
+        g(38).and_then(|v| v.parse::<i64>().ok()),
+    ) {
+        (Some(handshake), Some(round_trip)) => format!(
+            ": the handshake took {} on a round trip of {}",
+            fmt::micros(handshake),
+            fmt::micros(round_trip)
+        ),
+        _ => String::new(),
+    };
+    let reached = match via.as_deref() {
+        Some("proxy") => Some(format!(
+            "<span class=\"warn\">through a proxy or relay</span>{timing}"
+        )),
+        Some("direct") => Some(format!("directly{timing}")),
+        _ => None,
+    };
+    let stayed_open = open.0.map(|longest| {
+        if open.1 > 1 {
+            format!(
+                "{} at the longest, of {} connections",
+                fmt::span(longest),
+                open.1
+            )
+        } else {
+            fmt::span(longest)
+        }
+    });
     let wire = kv(&[
+        ("Connects like", connects_like),
+        ("Reached the site", reached),
+        ("Connection stayed open", stayed_open),
         ("Secure connection", g(17).map(|v| esc(&v))),
         (
             "Cipher",
@@ -600,6 +715,7 @@ pub fn detail(conn: &Connection, id: &str, now: i64) -> Result<(String, String),
     ));
     cols.push_str("</div>");
     h.push_str(&cols);
+    h.push_str(&crate::hands::for_visit(conn, id)?);
 
     let site_host = db::one(
         conn,

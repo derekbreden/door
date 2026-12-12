@@ -12,8 +12,9 @@
 //! | --- | --- |
 //! | `/` | Overview of every site: a line chart of everything recorded, then one per domain, then the numbers; `?range=30d\|7d\|24h` (30 days when absent; `1d` also means 24 hours) |
 //! | `/sites/{site}` | The same for one site, plus entry and exit pages, downloads and how far people got through audio, video and PDFs |
-//! | `/visits` | Visits; filters `site`, `kind` (`people`, `ai_user`, `ai_search`, `ai_train`, `preview`, `other`), `agent`, `path`, `from`, `before` |
-//! | `/visits/{id}` | One visit as a timeline, with everything known about the visitor |
+//! | `/hands` | Who is a person: everything that said it was a browser by how far it got, the latest recordings of pointer movement, browsers no hand was seen on, pretenders and automated browsers; filter `site` |
+//! | `/visits` | Visits; filters `site`, `kind` (`people`, `browser`, `pretender`, `automated`, `ai_user`, `ai_search`, `ai_train`, `preview`, `other`), `agent`, `path`, `from`, `before` |
+//! | `/visits/{id}` | One visit as a timeline, with everything known about the visitor, why it is the kind it is, and what its pages recorded |
 //! | `/machines` | Crawlers, AI agents, previews, monitors, tools and probes, and what each read |
 //! | `/connections` | TLS and HTTP versions, fingerprints, claimed versus guessed systems, round trips, connections without requests; `?ja4=` narrows to one fingerprint |
 //! | `/trouble` | Missing pages, probes, slow answers, abandoned downloads, server errors |
@@ -55,6 +56,7 @@ mod chart;
 mod connections;
 mod db;
 mod fmt;
+mod hands;
 mod html;
 mod machines;
 mod overview;
@@ -127,6 +129,7 @@ pub fn router(options: UiOptions) -> Router {
         .route("/", get(overview_page))
         .route("/sites/{site}", get(site_page))
         .route("/live", get(live))
+        .route("/hands", get(hands_page))
         .route("/visits", get(visits_page))
         .route("/visits/{id}", get(visit_page))
         .route("/machines", get(machines_page))
@@ -304,6 +307,16 @@ async fn visit_page(State(s): St, Path(id): Path<String>, Query(q): Params) -> R
     let range = Range::parse(q.get("range").map(String::as_str));
     render(s, Nav::Visits, range, None, move |c, _, now| {
         visits::detail(c, &id, now)
+    })
+    .await
+}
+
+async fn hands_page(State(s): St, Query(q): Params) -> Response {
+    let range = Range::parse(q.get("range").map(String::as_str));
+    let site = param(&q, "site");
+    let name = site.clone();
+    render(s, Nav::People, range, site, move |c, _, now| {
+        hands::page(c, range, name.as_deref(), now)
     })
     .await
 }

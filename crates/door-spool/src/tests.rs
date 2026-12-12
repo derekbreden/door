@@ -40,6 +40,7 @@ fn record(n: u32, ts: i64) -> Record {
         route: None,
         tcp: None,
         end: None,
+        hand: None,
     }
 }
 

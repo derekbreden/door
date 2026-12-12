@@ -13,23 +13,29 @@ use crate::derive::{
     bare_content_type, day_of, os_guess, query_param, referer_kind, request_kind, url_host,
 };
 use crate::geo::{GEO_ATTRIBUTION, GeoInfo, Locator, network_kind};
+use crate::hand::{self, Seen};
+use crate::shape;
 use crate::ua::parse_user_agent;
 use crate::{AnalysisError, SCHEMA};
 
 /// Requests with one visitor stand-in belong to one visit while no gap exceeds this.
 pub const VISIT_GAP_US: i64 = 30 * 60 * 1_000_000;
 
-/// The layout `schema.sql` describes, stored as `meta.schema_version`. A database stamped with
-/// anything else is emptied when opened, and ingest rebuilds it from the record files. Version 3
-/// has the layout of version 2; it was raised so that every database is rebuilt from the
-/// records as they were rewritten in the store, rather than keeping rows made from the old ones.
-pub(crate) const DB_VERSION: &str = "3";
+/// The layout `schema.sql` describes and the rules its rows were made by, stored as
+/// `meta.schema_version`. A database stamped with anything else is emptied when opened, and
+/// ingest rebuilds it from the record files. Raise it when the layout changes, and when a rule
+/// that decides what a row says changes ([`crate::hand::clears_bar`], [`crate::shape`]), so
+/// that every past record is judged by the rule as it now stands.
+pub(crate) const DB_VERSION: &str = "4";
 
 /// Every table `schema.sql` creates.
-const TABLES: [&str; 5] = [
+const TABLES: [&str; 8] = [
     "requests",
     "connections",
+    "closes",
     "visits",
+    "hand_pieces",
+    "hands",
     "ingested_objects",
     "meta",
 ];
@@ -129,6 +135,8 @@ pub(crate) struct ObjectResult {
     pub records: u64,
     pub requests: u64,
     pub connections: u64,
+    /// Pieces of recordings.
+    pub pieces: u64,
     pub duplicates: u64,
     pub bad_lines: u64,
 }
@@ -191,9 +199,19 @@ pub(crate) fn ingest_object(
             continue;
         }
         let inserted = match record.kind {
+            Kind::Request if is_hand_post(record) => {
+                let fresh = insert_hand_piece(&tx, record, raw)?;
+                result.pieces += u64::from(fresh);
+                fresh
+            }
             Kind::Request => {
                 let fresh = insert_request(&tx, locator, record, raw)?;
                 result.requests += u64::from(fresh);
+                fresh
+            }
+            Kind::Connection if record.end.as_ref().is_some_and(|end| end.requests > 0) => {
+                let fresh = insert_close(&tx, record, raw)?;
+                result.connections += u64::from(fresh);
                 fresh
             }
             Kind::Connection => {
@@ -225,6 +243,18 @@ fn is_own_traffic(record: &Record) -> bool {
         OWN_SITES.contains(&route.site.as_str())
             || matches!(route.handler.as_str(), "analysis" | "health" | "acme")
     })
+}
+
+/// A post to the place a page's recorder sends its pieces. It is a row of `hand_pieces`, not
+/// of `requests`: it is the measuring of a page view, not something the visitor asked for.
+fn is_hand_post(record: &Record) -> bool {
+    record.hand.is_some()
+        || (record.route.as_ref().is_some_and(|route| {
+            route.handler == "hand" && route.detail.as_deref() == Some("piece")
+        }) && record
+            .req
+            .as_ref()
+            .is_some_and(|req| req.method.eq_ignore_ascii_case("POST")))
 }
 
 fn clamp(v: u64) -> i64 {
@@ -304,9 +334,28 @@ fn insert_request(
     // A request for a hostname this server does not answer for is not a visit to any site,
     // whatever browser it claims to be: it is something walking the address space.
     if rec.route.as_ref().is_some_and(|route| route.site == "none")
-        && matches!(agent.class, "human" | "unknown")
+        && matches!(agent.class, agent::BROWSER | agent::UNKNOWN)
     {
         agent.class = agent::PROBE;
+    }
+    // What the connection itself says, set against the browser the user agent names. The
+    // names come from the user agent alone here: a client hint is one more thing a pretender
+    // can send.
+    let says_browser = ua.is_some_and(|ua| classify_user_agent(ua).class == agent::BROWSER);
+    let engine = shape::connection_engine(rec);
+    let software = shape::software(rec);
+    let via = shape::via(rec);
+    let claim = if says_browser {
+        let named = parse_user_agent(ua.unwrap_or(""), None, None);
+        shape::claim(rec, named.browser.as_deref(), named.os.as_deref())
+    } else {
+        None
+    };
+    // Until its visit decides otherwise, a request that names a browser and connects like
+    // something else is a pretender's.
+    if agent.class == agent::BROWSER && matches!(claim, Some(shape::OTHER | shape::NONE)) {
+        agent.class = agent::PRETENDER;
+        agent.name = software.map(str::to_string);
     }
     let crawler = rec.crawler.as_ref();
     let verdict = crawler
@@ -450,6 +499,10 @@ fn insert_request(
         ),
         ("syn_df", int(syn.map(|s| i64::from(s.df)))),
         ("syn_wscale", int(syn.and_then(|s| s.wscale).map(i64::from))),
+        ("conn_engine", text(engine.map(shape::Engine::name))),
+        ("claim", text(claim)),
+        ("via", text(via)),
+        ("software", text(software)),
     ];
     if !insert_row(tx, "requests", &cols)? {
         return Ok(false);
@@ -481,6 +534,8 @@ fn insert_request(
         as_org: location.as_org,
         network_kind: Some(location.network_kind.to_string()),
         resp_bytes: resp_bytes.unwrap_or(0),
+        claim: claim.map(str::to_string),
+        via: via.map(str::to_string),
     };
     attach_visit(tx, &input)?;
     Ok(true)
@@ -567,6 +622,10 @@ struct VisitInput {
     as_org: Option<String>,
     network_kind: Option<String>,
     resp_bytes: i64,
+    /// [`shape::claim`] for this request.
+    claim: Option<String>,
+    /// [`shape::via`] for this request.
+    via: Option<String>,
 }
 
 /// One `visits` row. Adding a request is the same operation whether the visit is being built
@@ -606,6 +665,50 @@ struct VisitAgg {
     entry_ts: Option<i64>,
     exit_ts: Option<i64>,
     utm_ts: Option<i64>,
+    /// Requests whose connection had the shape of the browser the user agent names, of
+    /// another browser, of none.
+    claim_match: i64,
+    claim_other: i64,
+    claim_none: i64,
+    /// Requests that came through a proxy, and that did not.
+    proxied: i64,
+    direct: i64,
+    /// The class and name on the stored row, for a visit read back from the database.
+    stored: Option<(String, Option<String>)>,
+}
+
+/// What the recordings of a visit's page views add up to (`hands` rows).
+#[derive(Debug, Clone, Default, PartialEq)]
+struct HandState {
+    /// Page views whose recorder reported.
+    views: i64,
+    /// One of them cleared the bar.
+    hand: bool,
+    /// One of them was automated, scripted or junk.
+    automated: bool,
+    /// Arrival of the latest piece.
+    last_ts: Option<i64>,
+    /// The note of the view that decides the most.
+    note: Option<String>,
+}
+
+/// What a visit turned out to be.
+struct Decided {
+    class: &'static str,
+    name: Option<String>,
+    /// The reason in plain words, for a visit that says it is a browser.
+    why: Option<String>,
+}
+
+/// Which requests may carry a class other than their visit's when the visit is saved.
+#[derive(Clone, Copy)]
+enum Sync<'a> {
+    /// Only the request just added.
+    Request(&'a str),
+    /// None, unless the visit's class has changed: its recordings were measured again.
+    Refreshed,
+    /// Any: the visit was put together again from its requests.
+    Rebuilt,
 }
 
 impl VisitAgg {
@@ -688,26 +791,139 @@ impl VisitAgg {
         }
         self.resp_bytes = self.resp_bytes.saturating_add(r.resp_bytes);
         self.probe_requests += i64::from(r.agent_class.as_deref() == Some(agent::PROBE));
+        match r.claim.as_deref() {
+            Some(shape::MATCH) => self.claim_match += 1,
+            Some(shape::OTHER) => self.claim_other += 1,
+            Some(shape::NONE) => self.claim_none += 1,
+            _ => {}
+        }
+        match r.via.as_deref() {
+            Some(shape::PROXY) => self.proxied += 1,
+            Some(shape::DIRECT) => self.direct += 1,
+            _ => {}
+        }
     }
 
-    /// The visit's agent is what its user agent says; a person-looking or generic visit that
-    /// went after attack paths is a probe, and so is any visit that used a crawler's name from
-    /// addresses its operator does not list.
-    fn agent(&self) -> (&'static str, Option<String>) {
+    /// How the visit's connections compared with the browser it names: a match if any did.
+    fn claim(&self) -> Option<&'static str> {
+        if self.claim_match > 0 {
+            Some(shape::MATCH)
+        } else if self.claim_other > 0 {
+            Some(shape::OTHER)
+        } else if self.claim_none > 0 {
+            Some(shape::NONE)
+        } else {
+            None
+        }
+    }
+
+    fn via(&self) -> Option<&'static str> {
+        if self.proxied > 0 {
+            Some(shape::PROXY)
+        } else if self.direct > 0 {
+            Some(shape::DIRECT)
+        } else {
+            None
+        }
+    }
+
+    /// What the visit is. A visit that used a crawler's name from addresses its operator does
+    /// not list is a probe, and so is a browser-looking or generic one that went after attack
+    /// paths. Otherwise a named agent is what its user agent says. A visit that says it is a
+    /// browser is decided by what it did:
+    ///
+    /// * its browser said software was driving it, or its pointer events were a script's, or
+    ///   it posted something the recorder never sends: automated;
+    /// * a page of it recorded a hand: a person;
+    /// * a page of it reported at all, or a connection of it had the shape of the browser it
+    ///   names: a browser, no hand seen;
+    /// * nothing about it is a browser's but the name: a pretender.
+    fn decide(&self, hands: &HandState) -> Decided {
         let base = classify_user_agent(self.ua.as_deref().unwrap_or(""));
         let generic = matches!(
             base.class,
-            agent::HUMAN | agent::UNKNOWN | agent::TOOL | agent::BOT
+            agent::BROWSER | agent::UNKNOWN | agent::TOOL | agent::BOT
         );
         if self.crawler_verdict.as_deref() == Some(Crawler::IMPOSTOR)
             || (self.probe_requests > 0 && generic)
         {
-            (agent::PROBE, base.name)
-        } else {
-            (base.class, base.name)
+            return Decided {
+                class: agent::PROBE,
+                name: base.name,
+                why: None,
+            };
         }
+        if base.class != agent::BROWSER {
+            return Decided {
+                class: base.class,
+                name: base.name,
+                why: None,
+            };
+        }
+        let decided = |class, why: String| Decided {
+            class,
+            name: None,
+            why: Some(why),
+        };
+        let note = hands.note.clone().unwrap_or_default();
+        if hands.automated {
+            return decided(agent::AUTOMATED, note);
+        }
+        if hands.hand {
+            return decided(agent::HUMAN, note);
+        }
+        if hands.views > 0 {
+            // A page ran its script, so a browser engine was there, whatever carried it.
+            let between = self.claim_match == 0 && self.claim_other + self.claim_none > 0;
+            return decided(
+                agent::BROWSER,
+                if between {
+                    format!(
+                        "{note}; its connection is not its browser's own, so something sits between"
+                    )
+                } else {
+                    note
+                },
+            );
+        }
+        if self.claim_match > 0 {
+            return decided(
+                agent::BROWSER,
+                "connects like the browser it names; its pages sent no recording".into(),
+            );
+        }
+        decided(agent::PRETENDER, self.pretence(None))
+    }
+
+    /// Why a visit is a pretender: what it says it is, and what gives it away. `software` is
+    /// the program its connections look like, when known.
+    fn pretence(&self, software: Option<&str>) -> String {
+        let named = parse_user_agent(self.ua.as_deref().unwrap_or(""), None, None);
+        let says = match (named.browser, named.os) {
+            (Some(browser), Some(os)) => format!("says {browser} on {os}"),
+            (Some(browser), None) => format!("says {browser}"),
+            _ => "says it is a browser".to_string(),
+        };
+        let gives_away = if self.claim_other + self.claim_none == 0 {
+            "never followed the redirect to https".to_string()
+        } else {
+            match software {
+                Some(software) => format!("connects like {software}"),
+                None => "connects like no browser".to_string(),
+            }
+        };
+        format!("{says}, {gives_away}")
     }
 }
+
+/// The classes a visit that says it is a browser can end up with. Its requests carry the
+/// same one.
+const BROWSER_CLASSES: [&str; 4] = [
+    agent::HUMAN,
+    agent::BROWSER,
+    agent::AUTOMATED,
+    agent::PRETENDER,
+];
 
 /// How much a crawler verdict says about a visit: impostor over real over unchecked.
 fn verdict_rank(verdict: Option<&str>) -> u8 {
@@ -721,13 +937,18 @@ fn verdict_rank(verdict: Option<&str>) -> u8 {
 
 const VISIT_COLS: &str = "id, site, net, visitor, ua, crawler_verdict, started_ts, last_ts, requests, pages, entry_path, exit_path, entry_referer, \
     entry_referer_host, entry_referer_kind, utm_source, utm_medium, utm_campaign, country, region, city, browser, os, device, \
-    asn, as_org, network_kind, loaded_assets, resp_bytes, probe_requests, entry_ts, exit_ts, utm_ts";
+    asn, as_org, network_kind, loaded_assets, resp_bytes, probe_requests, entry_ts, exit_ts, utm_ts, \
+    claim_match, claim_other, claim_none, proxied, direct, agent_class, agent_name, last_request_ts";
 
 fn load_visit(tx: &Transaction<'_>, id: &str) -> Result<Option<VisitAgg>, AnalysisError> {
     let sql = format!("SELECT {VISIT_COLS} FROM visits WHERE id = ?1");
     let mut stmt = tx.prepare_cached(&sql)?;
     let agg = stmt
         .query_row([id], |r| {
+            let count = |i: usize| -> rusqlite::Result<i64> {
+                Ok(r.get::<_, Option<i64>>(i)?.unwrap_or(0))
+            };
+            let stored_last: i64 = r.get(7)?;
             Ok(VisitAgg {
                 id: r.get(0)?,
                 site: r.get(1)?,
@@ -736,7 +957,9 @@ fn load_visit(tx: &Transaction<'_>, id: &str) -> Result<Option<VisitAgg>, Analys
                 ua: r.get(4)?,
                 crawler_verdict: r.get(5)?,
                 started_ts: r.get(6)?,
-                last_ts: r.get(7)?,
+                // The stored end of a visit includes its recordings; the visit is built from
+                // the end of its requests, and the recordings are added back when it is saved.
+                last_ts: r.get::<_, Option<i64>>(40)?.unwrap_or(stored_last),
                 requests: r.get(8)?,
                 pages: r.get(9)?,
                 entry_path: r.get(10)?,
@@ -756,25 +979,95 @@ fn load_visit(tx: &Transaction<'_>, id: &str) -> Result<Option<VisitAgg>, Analys
                 asn: r.get(24)?,
                 as_org: r.get(25)?,
                 network_kind: r.get(26)?,
-                loaded_assets: r.get::<_, Option<i64>>(27)?.unwrap_or(0),
-                resp_bytes: r.get::<_, Option<i64>>(28)?.unwrap_or(0),
-                probe_requests: r.get::<_, Option<i64>>(29)?.unwrap_or(0),
+                loaded_assets: count(27)?,
+                resp_bytes: count(28)?,
+                probe_requests: count(29)?,
                 entry_ts: r.get(30)?,
                 exit_ts: r.get(31)?,
                 utm_ts: r.get(32)?,
+                claim_match: count(33)?,
+                claim_other: count(34)?,
+                claim_none: count(35)?,
+                proxied: count(36)?,
+                direct: count(37)?,
+                stored: r
+                    .get::<_, Option<String>>(38)?
+                    .map(|class| Ok::<_, rusqlite::Error>((class, r.get(39)?)))
+                    .transpose()?,
             })
         })
         .optional()?;
     Ok(agg)
 }
 
-fn save_visit(tx: &Transaction<'_>, v: &VisitAgg) -> Result<(), AnalysisError> {
-    let (class, name) = v.agent();
+/// What the recordings of the visit's page views add up to.
+fn hand_state(tx: &Transaction<'_>, visit_id: &str) -> Result<HandState, AnalysisError> {
+    let mut totals = tx.prepare_cached(
+        "SELECT count(*), coalesce(max(verdict = 'hand'), 0), \
+         coalesce(max(verdict IN ('automated', 'scripted', 'junk')), 0), max(last_ts) \
+         FROM hands WHERE visit_id = ?1",
+    )?;
+    let mut state = totals.query_row([visit_id], |r| {
+        Ok(HandState {
+            views: r.get(0)?,
+            hand: r.get::<_, i64>(1)? != 0,
+            automated: r.get::<_, i64>(2)? != 0,
+            last_ts: r.get(3)?,
+            note: None,
+        })
+    })?;
+    if state.views > 0 {
+        // The view that decides the most speaks for the visit.
+        let mut note = tx.prepare_cached(
+            "SELECT note FROM hands WHERE visit_id = ?1 ORDER BY CASE verdict \
+             WHEN 'automated' THEN 0 WHEN 'scripted' THEN 1 WHEN 'junk' THEN 2 WHEN 'hand' THEN 3 \
+             WHEN 'scrolled' THEN 4 ELSE 5 END, first_ts, view LIMIT 1",
+        )?;
+        state.note = note
+            .query_row([visit_id], |r| r.get::<_, Option<String>>(0))
+            .optional()?
+            .flatten();
+    }
+    Ok(state)
+}
+
+/// The program a pretender's connections look like: that of its first request whose
+/// connection was not the named browser's, when one is known.
+fn pretender_software(
+    tx: &Transaction<'_>,
+    visit_id: &str,
+) -> Result<Option<String>, AnalysisError> {
+    let mut stmt = tx.prepare_cached(
+        "SELECT software FROM requests WHERE visit_id = ?1 AND software IS NOT NULL \
+         ORDER BY claim IN ('other', 'none') DESC, ts, id LIMIT 1",
+    )?;
+    Ok(stmt
+        .query_row([visit_id], |r| r.get::<_, Option<String>>(0))
+        .optional()?
+        .flatten())
+}
+
+fn save_visit(tx: &Transaction<'_>, v: &VisitAgg, sync: Sync<'_>) -> Result<(), AnalysisError> {
+    let hands = hand_state(tx, &v.id)?;
+    let Decided {
+        class,
+        mut name,
+        mut why,
+    } = v.decide(&hands);
+    let mut software = None;
+    if class == agent::PRETENDER {
+        software = pretender_software(tx, &v.id)?;
+        why = Some(v.pretence(software.as_deref()));
+        name.clone_from(&software);
+    }
+    let last_ts = hands.last_ts.map_or(v.last_ts, |ts| ts.max(v.last_ts));
     let sql = "INSERT OR REPLACE INTO visits (id, site, net, visitor, ua, crawler_verdict, agent_class, agent_name, started_ts, \
         last_ts, requests, pages, entry_path, exit_path, entry_referer, entry_referer_host, utm_source, utm_campaign, country, \
         region, city, browser, os, device, loaded_assets, utm_medium, entry_referer_kind, asn, as_org, network_kind, resp_bytes, \
-        probe_requests, entry_ts, exit_ts, utm_ts) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, \
-        ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35)";
+        probe_requests, entry_ts, exit_ts, utm_ts, why, views, hand, automated, claim, via, software, claim_match, claim_other, \
+        claim_none, proxied, direct, last_request_ts) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, \
+        ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38, \
+        ?39, ?40, ?41, ?42, ?43, ?44, ?45, ?46, ?47, ?48)";
     let mut stmt = tx.prepare_cached(sql)?;
     stmt.execute(params![
         v.id,
@@ -786,7 +1079,7 @@ fn save_visit(tx: &Transaction<'_>, v: &VisitAgg) -> Result<(), AnalysisError> {
         class,
         name,
         v.started_ts,
-        v.last_ts,
+        last_ts,
         v.requests,
         v.pages,
         v.entry_path,
@@ -812,6 +1105,60 @@ fn save_visit(tx: &Transaction<'_>, v: &VisitAgg) -> Result<(), AnalysisError> {
         v.entry_ts,
         v.exit_ts,
         v.utm_ts,
+        why,
+        hands.views,
+        hands.hand,
+        hands.automated,
+        v.claim(),
+        v.via(),
+        software,
+        v.claim_match,
+        v.claim_other,
+        v.claim_none,
+        v.proxied,
+        v.direct,
+        v.last_ts,
+    ])?;
+    if !BROWSER_CLASSES.contains(&class) {
+        return Ok(());
+    }
+    // The visit's requests carry its class. A request arrives with the class its own
+    // connection suggests, and the others change only when the visit's class does.
+    let changed = v
+        .stored
+        .as_ref()
+        .is_none_or(|(stored_class, stored_name)| stored_class != class || *stored_name != name);
+    const CARRY: &str = "UPDATE requests SET agent_class = ?1, agent_name = ?2 \
+        WHERE agent_class IN ('human', 'browser', 'automated', 'pretender') \
+        AND (agent_class != ?1 OR agent_name IS NOT ?2) AND";
+    match sync {
+        Sync::Request(id) if !changed || v.requests <= 1 => {
+            tx.prepare_cached(&format!("{CARRY} id = ?3"))?
+                .execute(params![class, name, id])?;
+        }
+        Sync::Refreshed if !changed => {}
+        _ => {
+            tx.prepare_cached(&format!("{CARRY} visit_id = ?3"))?
+                .execute(params![class, name, v.id])?;
+        }
+    }
+    Ok(())
+}
+
+/// Gives the visit the recordings of its visitor that arrived before any of its requests.
+fn adopt_hands(tx: &Transaction<'_>, v: &VisitAgg) -> Result<(), AnalysisError> {
+    let Some(visitor) = &v.visitor else {
+        return Ok(());
+    };
+    tx.prepare_cached(
+        "UPDATE hands SET visit_id = ?1 WHERE visitor = ?2 AND visit_id IS NULL \
+         AND first_ts >= ?3 AND first_ts <= ?4",
+    )?
+    .execute(params![
+        v.id,
+        visitor,
+        v.started_ts.saturating_sub(VISIT_GAP_US),
+        v.last_ts.saturating_add(VISIT_GAP_US)
     ])?;
     Ok(())
 }
@@ -843,9 +1190,9 @@ fn attach_visit(tx: &Transaction<'_>, r: &VisitInput) -> Result<(), AnalysisErro
     let Some(survivor) = ids.next() else {
         let mut agg = VisitAgg::new(&r.id, r);
         agg.add(r);
-        save_visit(tx, &agg)?;
         tx.execute("UPDATE requests SET visit_id = ?1 WHERE id = ?1", [&r.id])?;
-        return Ok(());
+        adopt_hands(tx, &agg)?;
+        return save_visit(tx, &agg, Sync::Request(&r.id));
     };
     tx.execute(
         "UPDATE requests SET visit_id = ?1 WHERE id = ?2",
@@ -855,11 +1202,16 @@ fn attach_visit(tx: &Transaction<'_>, r: &VisitInput) -> Result<(), AnalysisErro
     if others.is_empty() {
         let mut agg = load_visit(tx, survivor)?.unwrap_or_else(|| VisitAgg::new(survivor, r));
         agg.add(r);
-        return save_visit(tx, &agg);
+        adopt_hands(tx, &agg)?;
+        return save_visit(tx, &agg, Sync::Request(&r.id));
     }
     for other in others {
         tx.execute(
             "UPDATE requests SET visit_id = ?1 WHERE visit_id = ?2",
+            [survivor, other],
+        )?;
+        tx.execute(
+            "UPDATE hands SET visit_id = ?1 WHERE visit_id = ?2",
             [survivor, other],
         )?;
         tx.execute("DELETE FROM visits WHERE id = ?1", [other])?;
@@ -873,7 +1225,7 @@ fn rebuild_visit(tx: &Transaction<'_>, id: &str) -> Result<(), AnalysisError> {
         let mut stmt = tx.prepare_cached(
             "SELECT id, ts, site, net, visitor, ua, agent_class, crawler_verdict, kind, path, referer, referer_host, \
              referer_kind, utm_source, utm_medium, utm_campaign, country, region, city, browser, os, device, asn, as_org, \
-             network_kind, resp_bytes FROM requests WHERE visit_id = ?1 ORDER BY ts, id",
+             network_kind, resp_bytes, claim, via FROM requests WHERE visit_id = ?1 ORDER BY ts, id",
         )?;
         let rows = stmt.query_map([id], |r| {
             Ok(VisitInput {
@@ -903,11 +1255,14 @@ fn rebuild_visit(tx: &Transaction<'_>, id: &str) -> Result<(), AnalysisError> {
                 as_org: r.get(23)?,
                 network_kind: r.get(24)?,
                 resp_bytes: r.get::<_, Option<i64>>(25)?.unwrap_or(0),
+                claim: r.get(26)?,
+                via: r.get(27)?,
             })
         })?;
         rows.collect::<Result<_, _>>()?
     };
     let Some(first) = inputs.first() else {
+        tx.execute("UPDATE hands SET visit_id = NULL WHERE visit_id = ?1", [id])?;
         tx.execute("DELETE FROM visits WHERE id = ?1", [id])?;
         return Ok(());
     };
@@ -915,7 +1270,184 @@ fn rebuild_visit(tx: &Transaction<'_>, id: &str) -> Result<(), AnalysisError> {
     for input in &inputs {
         agg.add(input);
     }
-    save_visit(tx, &agg)
+    adopt_hands(tx, &agg)?;
+    save_visit(tx, &agg, Sync::Rebuilt)
+}
+
+/// Saves the visit again after one of its recordings was measured.
+fn refresh_visit(tx: &Transaction<'_>, id: &str) -> Result<(), AnalysisError> {
+    match load_visit(tx, id)? {
+        Some(agg) => save_visit(tx, &agg, Sync::Refreshed),
+        None => Ok(()),
+    }
+}
+
+/// The visit a page view whose first piece arrived at `ts` belongs to: the visitor's visit
+/// that was going on then.
+fn find_visit(
+    tx: &Transaction<'_>,
+    visitor: &str,
+    ts: i64,
+) -> Result<Option<String>, AnalysisError> {
+    let mut stmt = tx.prepare_cached(
+        "SELECT id FROM visits INDEXED BY visits_key WHERE visitor = ?1 AND last_ts >= ?2 AND started_ts <= ?3 \
+         ORDER BY started_ts DESC, id LIMIT 1",
+    )?;
+    Ok(stmt
+        .query_row(
+            params![
+                visitor,
+                ts.saturating_sub(VISIT_GAP_US),
+                ts.saturating_add(VISIT_GAP_US)
+            ],
+            |r| r.get(0),
+        )
+        .optional()?)
+}
+
+/// Writes one posted piece of a recording and measures its page view again.
+fn insert_hand_piece(tx: &Transaction<'_>, rec: &Record, raw: &str) -> Result<bool, AnalysisError> {
+    let Some(visitor) = visitor_of(rec) else {
+        return Ok(false);
+    };
+    // A post the server turned away for being one too many or too slow says nothing about
+    // what posted it, and neither does a piece in a format newer than this reader.
+    let turned_away = rec.hand.is_none()
+        && rec
+            .resp
+            .as_ref()
+            .is_some_and(|resp| matches!(resp.status, 408 | 429));
+    let read = rec.hand.as_deref().map(door_record::hand::parse);
+    if turned_away || matches!(read, Some(Err(door_record::hand::PieceError::Newer))) {
+        return Ok(false);
+    }
+    // Any other post that cannot be read as a piece is a page view of its own, and junk: the
+    // recorder never sends one.
+    let (view, seq) = match read {
+        Some(Ok(piece)) => (piece.view, i64::from(piece.number)),
+        _ => (format!("!{}", rec.id), 0),
+    };
+    let cols: Vec<(&str, Value)> = vec![
+        ("id", Value::Text(rec.id.clone())),
+        ("ts", Value::Integer(rec.ts)),
+        ("node", Value::Text(rec.node.clone())),
+        ("site", text(rec.route.as_ref().map(|r| r.site.as_str()))),
+        ("visitor", Value::Text(visitor.clone())),
+        ("view", Value::Text(view.clone())),
+        ("seq", Value::Integer(seq)),
+        ("conn_id", text(Some(&rec.conn.id))),
+        ("raw", Value::Text(raw.to_string())),
+    ];
+    if !insert_row(tx, "hand_pieces", &cols)? {
+        return Ok(false);
+    }
+    rebuild_hand(tx, &visitor, &view)?;
+    Ok(true)
+}
+
+/// Measures a page view from all its pieces and writes its `hands` row.
+fn rebuild_hand(tx: &Transaction<'_>, visitor: &str, view: &str) -> Result<(), AnalysisError> {
+    let rows: Vec<(i64, Option<String>, String)> = {
+        let mut stmt = tx.prepare_cached(
+            "SELECT ts, site, raw FROM hand_pieces WHERE visitor = ?1 AND view = ?2 ORDER BY seq, id",
+        )?;
+        let rows = stmt.query_map([visitor, view], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        rows.collect::<Result<_, _>>()?
+    };
+    let (Some(first_ts), Some(last_ts)) = (
+        rows.iter().map(|(ts, _, _)| *ts).min(),
+        rows.iter().map(|(ts, _, _)| *ts).max(),
+    ) else {
+        return Ok(());
+    };
+    let seen: Seen = if view.starts_with('!') {
+        hand::junk()
+    } else {
+        let pieces: Vec<door_record::hand::Piece> = rows
+            .iter()
+            .filter_map(|(_, _, raw)| Record::from_line(raw).ok()?.hand)
+            .filter_map(|body| door_record::hand::parse(&body).ok())
+            .collect();
+        hand::measure(&pieces)
+    };
+    let known: Option<String> = tx
+        .prepare_cached("SELECT visit_id FROM hands WHERE visitor = ?1 AND view = ?2")?
+        .query_row([visitor, view], |r| r.get::<_, Option<String>>(0))
+        .optional()?
+        .flatten();
+    let visit_id = match known {
+        Some(id) => Some(id),
+        None => find_visit(tx, visitor, first_ts)?,
+    };
+    let flag = |b: bool| Value::Integer(i64::from(b));
+    let cols: Vec<(&str, Value)> = vec![
+        ("visitor", Value::Text(visitor.to_string())),
+        ("view", Value::Text(view.to_string())),
+        (
+            "site",
+            owned(rows.iter().find_map(|(_, site, _)| site.clone())),
+        ),
+        ("path", owned(seen.path.clone())),
+        ("visit_id", owned(visit_id.clone())),
+        ("first_ts", Value::Integer(first_ts)),
+        ("last_ts", Value::Integer(last_ts)),
+        ("verdict", Value::Text(seen.verdict.to_string())),
+        ("note", text(Some(&seen.note))),
+        ("pieces", Value::Integer(seen.pieces.max(rows.len() as i64))),
+        ("events", Value::Integer(seen.events)),
+        ("dropped", Value::Integer(seen.dropped)),
+        ("unread", Value::Integer(seen.unread)),
+        ("webdriver", flag(seen.webdriver)),
+        ("framed", flag(seen.framed)),
+        ("width", Value::Integer(seen.width)),
+        ("height", Value::Integer(seen.height)),
+        ("doc_height", Value::Integer(seen.doc_height)),
+        ("open_ms", Value::Integer(seen.open_ms)),
+        ("visible_ms", Value::Integer(seen.visible_ms)),
+        ("moves", Value::Integer(seen.moves)),
+        ("move_ms", Value::Integer(seen.move_ms)),
+        ("distance", Value::Integer(seen.distance)),
+        ("presses", Value::Integer(seen.presses)),
+        ("touches", Value::Integer(seen.touches)),
+        ("touch_moves", Value::Integer(seen.touch_moves)),
+        ("wheels", Value::Integer(seen.wheels)),
+        ("keys", Value::Integer(seen.keys)),
+        ("scrolls", Value::Integer(seen.scrolls)),
+        ("scrolls_alone", Value::Integer(seen.scrolls_alone)),
+        ("depth", Value::Integer(seen.depth)),
+        ("untrusted", Value::Integer(seen.untrusted)),
+    ];
+    let names: Vec<&str> = cols.iter().map(|(n, _)| *n).collect();
+    let marks: Vec<String> = (1..=cols.len()).map(|i| format!("?{i}")).collect();
+    let sql = format!(
+        "INSERT OR REPLACE INTO hands ({}) VALUES ({})",
+        names.join(", "),
+        marks.join(", ")
+    );
+    tx.prepare_cached(&sql)?
+        .execute(params_from_iter(cols.iter().map(|(_, v)| v)))?;
+    match visit_id {
+        Some(id) => refresh_visit(tx, &id),
+        None => Ok(()),
+    }
+}
+
+/// Writes the end of a connection that carried requests.
+fn insert_close(tx: &Transaction<'_>, rec: &Record, raw: &str) -> Result<bool, AnalysisError> {
+    let end = rec.end.as_ref();
+    let cols: Vec<(&str, Value)> = vec![
+        ("conn_id", Value::Text(rec.conn.id.clone())),
+        ("ts", Value::Integer(rec.ts)),
+        ("day", Value::Text(day_of(rec.ts))),
+        ("node", Value::Text(rec.node.clone())),
+        ("outcome", text(end.map(|e| e.outcome.as_str()))),
+        ("requests", int(end.map(|e| i64::from(e.requests)))),
+        ("duration_us", int(end.map(|e| clamp(e.duration_us)))),
+        ("bytes_in", int(end.map(|e| clamp(e.bytes_in)))),
+        ("error", text(end.and_then(|e| e.error.as_deref()))),
+        ("raw", Value::Text(raw.to_string())),
+    ];
+    insert_row(tx, "closes", &cols)
 }
 
 /// Newest record time in the database, unix microseconds.

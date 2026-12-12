@@ -352,8 +352,13 @@ fn without_port(host: &str) -> &str {
 /// SQL expression grouping `agent_class` into what the pages show.
 pub const GROUP_SQL: &str = "CASE \
     WHEN agent_class = 'human' THEN 'people' \
+    WHEN agent_class = 'browser' THEN 'browser' \
     WHEN agent_class IN ('ai_user','ai_search','ai_train','preview') THEN agent_class \
     ELSE 'other' END";
+
+/// SQL condition for a request or visit that is known to be a machine's: everything but
+/// people and the browsers no hand was seen on, which may be either.
+pub const MACHINE_SQL: &str = "(agent_class IS NULL OR agent_class NOT IN ('human', 'browser'))";
 
 #[cfg(test)]
 mod tests {

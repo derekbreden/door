@@ -449,6 +449,7 @@ async fn cache_control_and_extra_headers() {
             "Strict-Transport-Security".into(),
             "max-age=31536000".into(),
         )],
+        html_insert: None,
     });
     let resp = get(&site, "/about", &[]).await;
     assert_eq!(h(&resp, "cache-control"), Some("max-age=60"));
@@ -519,4 +520,88 @@ fn redirect_helper() {
     );
     let resp = redirect(StatusCode::FOUND, "bad\nvalue");
     assert_eq!(resp.status(), StatusCode::INTERNAL_SERVER_ERROR);
+}
+
+const TAG: &str = "<script src=\"/-/x.js\" defer></script>";
+
+fn site_inserting(files: &[(&str, &str)]) -> (tempfile::TempDir, StaticSite) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("site");
+    fs::create_dir(&root).unwrap();
+    for (name, content) in files {
+        fs::write(root.join(name), content).unwrap();
+    }
+    let options = StaticOptions {
+        html_insert: Some(TAG.into()),
+        ..StaticOptions::default()
+    };
+    let site = StaticSite::open(&root, options).unwrap();
+    (dir, site)
+}
+
+#[tokio::test]
+async fn markup_is_written_before_the_closing_body_tag() {
+    let page = format!(
+        "<!doctype html><html><body>{}<p>a &lt;/body&gt; in text</p></BODY></html>\n",
+        big_html()
+    );
+    let (_d, site) = site_inserting(&[
+        ("index.html", &page),
+        ("bare.html", "<html><p>no body tag</p></html>"),
+        ("part.html", "<li>a fragment a page fetches</li>"),
+        ("app.js", "document.write('</body>')"),
+    ]);
+
+    let resp = get(&site, "/", &[]).await;
+    let etag = h(&resp, "etag").unwrap().to_string();
+    let served = String::from_utf8(body(resp).await).unwrap();
+    assert_eq!(served, page.replace("</BODY>", &format!("{TAG}</BODY>")));
+    assert_eq!(served.matches(TAG).count(), 1);
+
+    // The length, the validators and a range all describe the page as served.
+    let head = site.respond(&req("HEAD", "/", &[])).await;
+    assert_eq!(
+        h(&head, "content-length"),
+        Some(served.len().to_string().as_str())
+    );
+    let again = get(&site, "/", &[("if-none-match", &etag)]).await;
+    assert_eq!(again.status(), StatusCode::NOT_MODIFIED);
+    let tail = get(&site, "/", &[("range", "bytes=-15")]).await;
+    assert_eq!(tail.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(body(tail).await, b"</BODY></html>\n");
+
+    // So do the compressed copies.
+    let resp = get(&site, "/", &[("accept-encoding", "gzip")]).await;
+    assert_eq!(h(&resp, "content-encoding"), Some("gzip"));
+    let mut plain = String::new();
+    flate2::read::GzDecoder::new(&body(resp).await[..])
+        .read_to_string(&mut plain)
+        .unwrap();
+    assert_eq!(plain, served);
+
+    let bare = String::from_utf8(body(get(&site, "/bare", &[]).await).await).unwrap();
+    assert_eq!(bare, format!("<html><p>no body tag</p>{TAG}</html>"));
+    let part = body(get(&site, "/part", &[]).await).await;
+    assert_eq!(part, b"<li>a fragment a page fetches</li>");
+    let script = body(get(&site, "/app.js", &[]).await).await;
+    assert_eq!(script, b"document.write('</body>')");
+}
+
+#[tokio::test]
+async fn a_page_served_without_markup_has_another_etag() {
+    let page = "<html><body><p>hello</p></body></html>";
+    let (_d, with) = site_inserting(&[("index.html", page)]);
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("site");
+    fs::create_dir(&root).unwrap();
+    fs::write(root.join("index.html"), page).unwrap();
+    let without = StaticSite::open(&root, StaticOptions::default()).unwrap();
+
+    let a = get(&with, "/", &[]).await;
+    let b = get(&without, "/", &[]).await;
+    assert_ne!(h(&a, "etag"), h(&b, "etag"));
+    assert_eq!(body(b).await, page.as_bytes());
+    // The rewritten copy is one of the cache files a sync must keep.
+    assert_eq!(with.cached_hashes().count(), 1);
+    assert_eq!(without.cached_hashes().count(), 0);
 }

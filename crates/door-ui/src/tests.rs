@@ -39,7 +39,7 @@ fn fixture_db() -> (tempfile::TempDir, std::path::PathBuf, fixture::Summary) {
     (dir, path, summary)
 }
 
-const PAGES: [&str; 22] = [
+const PAGES: [&str; 28] = [
     "/",
     "/?range=24h",
     "/?range=30d",
@@ -50,7 +50,13 @@ const PAGES: [&str; 22] = [
     "/sites/no-such-site",
     "/live",
     "/live?site=door",
+    "/hands",
+    "/hands?range=7d&site=shortbigwords",
+    "/hands?range=24h&site=no-such-site",
     "/visits",
+    "/visits?kind=browser&range=30d",
+    "/visits?kind=pretender&range=all",
+    "/visits?kind=automated&range=all",
     "/visits?kind=people&range=30d&site=calipers",
     "/visits?kind=ai_user&range=all",
     "/visits?agent=GPTBot&range=30d",
@@ -560,7 +566,7 @@ async fn the_first_page_leads_with_the_buttons_and_the_chart() {
 }
 
 #[tokio::test]
-async fn the_four_kinds_add_up_to_everything() {
+async fn the_five_kinds_add_up_to_everything() {
     let (_dir, path, summary) = fixture_db();
     let app = app(&path);
     for range in ["30d", "7d", "24h"] {
@@ -579,7 +585,7 @@ async fn the_four_kinds_add_up_to_everything() {
             let all = col("everything");
             assert!(!all.is_empty());
             for (i, total) in all.iter().enumerate() {
-                let sum: i64 = ["people", "ai", "other_machines", "probes"]
+                let sum: i64 = ["people", "browsers", "ai", "other_machines", "probes"]
                     .iter()
                     .map(|k| col(k)[i])
                     .sum();
@@ -761,4 +767,211 @@ async fn a_filtered_page_shows_its_domain_alone() {
         "7 requests and 4 silent connections"
     );
     assert!(none.contains("Probes and scanners <b>11</b>"));
+}
+
+fn text_of(conn: &rusqlite::Connection, sql: &str) -> String {
+    conn.query_row(sql, [], |r| r.get::<_, String>(0)).unwrap()
+}
+
+fn number_of(conn: &rusqlite::Connection, sql: &str) -> i64 {
+    conn.query_row(sql, [], |r| r.get(0)).unwrap()
+}
+
+#[tokio::test]
+async fn a_person_is_a_browser_in_which_a_hand_was_seen() {
+    let (_dir, path, summary) = fixture_db();
+    let app = app(&path);
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    // Every person's visit has a recording that cleared the bar, and nobody else's does.
+    assert_eq!(
+        number_of(
+            &conn,
+            "SELECT COUNT(*) FROM visits WHERE (agent_class = 'human') != (hand = 1 AND automated = 0)"
+        ),
+        0
+    );
+    for class in ["human", "browser", "pretender", "automated"] {
+        let visits = number_of(
+            &conn,
+            &format!("SELECT COUNT(*) FROM visits WHERE agent_class = '{class}'"),
+        );
+        assert!(visits >= 3, "{class}: {visits}");
+        // A visit's requests carry its class.
+        assert_eq!(
+            number_of(
+                &conn,
+                &format!(
+                    "SELECT COUNT(*) FROM requests r JOIN visits v ON v.id = r.visit_id \
+                     WHERE v.agent_class = '{class}' AND r.agent_class != '{class}'"
+                )
+            ),
+            0,
+            "{class}"
+        );
+    }
+
+    let (_, _, overview) = get(&app, "/?range=30d").await;
+    assert!(overview.contains("data-n=\"Browsers, no hand seen\""));
+    assert!(overview.contains("ln-browser"));
+    assert!(overview.contains("browsers where no hand was seen"));
+    assert!(overview.contains("href=\"/hands?range=30d\""));
+
+    let (_, _, hands) = get(&app, "/hands?range=30d").await;
+    for text in [
+        "Who is a person",
+        "Said it was a browser",
+        "Connected like that browser",
+        "Its page ran and reported",
+        "A hand was seen: a person",
+        "Latest recordings",
+        "<svg class=\"hd-win\"",
+        "Browsers where no hand was seen",
+        "No recording came from its pages",
+        "Pretenders",
+        "Says Chrome on Windows, connects like Go",
+        "Says Safari on iOS, connects like Chrome",
+        "Automated browsers",
+        "The bar for a hand",
+    ] {
+        assert!(hands.contains(text), "the page lacks {text:?}");
+    }
+    // The steps only ever narrow.
+    let w = crate::db::Range::Month.window(crate::db::now_us());
+    let step = |cond: &str| {
+        conn.query_row(
+            &format!(
+                "SELECT COUNT(DISTINCT COALESCE(visitor, id)) FROM visits WHERE started_ts >= ?1 AND started_ts < ?2 AND {cond}"
+            ),
+            [w.start, w.end],
+            |r| r.get::<_, i64>(0),
+        )
+        .unwrap()
+    };
+    let said = step("agent_class IN ('human','browser','automated','pretender')");
+    let connected = step("agent_class IN ('human','browser','automated')");
+    let reported = step("agent_class IN ('human','browser','automated') AND views > 0");
+    let hand = step("agent_class = 'human'");
+    assert!(said > connected && connected > reported && reported > hand && hand > 0);
+    for n in [said, connected, reported, hand] {
+        assert!(
+            hands.contains(&format!("<b class=\"num\">{}</b>", crate::fmt::int(n)))
+                || hands.contains(&format!(">{}<", crate::fmt::int(n))),
+            "the page lacks the count {n}"
+        );
+    }
+
+    // A person's visit shows why it is one and draws what its page recorded.
+    let (status, _, visit) = get(&app, &format!("/visits/{}", summary.hand_visit)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(visit.contains("<title>A person"));
+    for text in [
+        "What its pages recorded",
+        "A hand was seen",
+        "<svg class=\"hd-win\"",
+        "<polyline class=\"hd-path\"",
+        "<svg class=\"hd-time\"",
+        "Play it back",
+        "data-play=\"0,",
+        "Pointer moved",
+        "Connects like",
+        "the browser it names",
+        "Connection stayed open",
+    ] {
+        assert!(visit.contains(text), "the visit lacks {text:?}");
+    }
+    assert!(!visit.contains("style=\""));
+    let why = text_of(
+        &conn,
+        &format!("SELECT why FROM visits WHERE id = '{}'", summary.hand_visit),
+    );
+    assert!(why.starts_with("pointer moved"), "{why}");
+
+    // A pretender's says what gives it away.
+    let (status, _, visit) = get(&app, &format!("/visits/{}", summary.pretender_visit)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(visit.contains("<title>A pretender"));
+    assert!(visit.contains("Pretender"));
+    assert!(visit.contains("connects like"));
+    assert!(!visit.contains("What its pages recorded"));
+
+    let (_, _, list) = get(&app, "/visits?kind=pretender&range=all").await;
+    assert!(list.contains("Pretender: Go"));
+    assert!(list.contains("Says Chrome on Windows, connects like Go"));
+    let (_, _, list) = get(&app, "/visits?kind=browser&range=all").await;
+    assert!(list.contains("Browser, no hand seen"));
+    assert!(!list.contains("Pretender: ") && !list.contains("connects like Go"));
+    let (_, _, machines) = get(&app, "/machines?range=30d").await;
+    assert!(machines.contains("id=\"pretender\"") && machines.contains("id=\"automated\""));
+    assert!(machines.contains("They say they are a browser and connect like something else"));
+}
+
+#[tokio::test]
+async fn every_recording_in_the_fixture_reads_as_the_recorder_writes_it() {
+    let (_dir, path, _) = fixture_db();
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    let mut stmt = conn
+        .prepare(
+            "SELECT h.verdict, h.moves, h.touches, h.wheels, h.scrolls, h.webdriver, \
+             (SELECT json_group_array(json_extract(raw, '$.hand')) FROM (SELECT raw FROM hand_pieces p \
+               WHERE p.visitor = h.visitor AND p.view = h.view ORDER BY seq)) FROM hands h",
+        )
+        .unwrap();
+    let rows: Vec<(String, i64, i64, i64, i64, i64, String)> = stmt
+        .query_map([], |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+                r.get(6)?,
+            ))
+        })
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert!(rows.len() > 300, "{}", rows.len());
+    for (verdict, moves, touches, wheels, scrolls, webdriver, bodies) in rows {
+        let bodies: Vec<String> = serde_json::from_str(&bodies).unwrap();
+        let pieces: Vec<door_record::hand::Piece> = bodies
+            .iter()
+            .map(|b| door_record::hand::parse(b).unwrap())
+            .collect();
+        assert!(pieces.len() >= 2 && pieces[0].number == 0);
+        assert_eq!(pieces.iter().map(|p| p.unread).sum::<u32>(), 0);
+        let count = |f: fn(&door_record::hand::What) -> bool| {
+            pieces
+                .iter()
+                .flat_map(|p| p.events.iter())
+                .filter(|e| f(&e.what))
+                .count() as i64
+        };
+        use door_record::hand::What;
+        assert_eq!(
+            count(|w| matches!(w, What::Move { .. })),
+            moves,
+            "{verdict}"
+        );
+        assert_eq!(count(|w| matches!(w, What::TouchStart { .. })), touches);
+        assert_eq!(count(|w| matches!(w, What::Wheel { .. })), wheels);
+        assert_eq!(count(|w| matches!(w, What::Scroll { .. })), scrolls);
+        assert_eq!(
+            pieces[0].start.map(|s| s.webdriver),
+            Some(webdriver == 1),
+            "{verdict}"
+        );
+        // Every position stays inside the window the recorder reported.
+        let start = pieces[0].start.unwrap();
+        for event in pieces.iter().flat_map(|p| p.events.iter()) {
+            if let What::Move { x, y, .. } | What::TouchStart { x, y, .. } = event.what {
+                assert!(
+                    (0..=start.width).contains(&x) && (0..=start.height).contains(&y),
+                    "{verdict}: {x},{y} outside {}x{}",
+                    start.width,
+                    start.height
+                );
+            }
+        }
+    }
 }

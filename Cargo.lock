@@ -949,6 +949,7 @@ dependencies = [
  "door-ui",
  "door-update",
  "door-wire",
+ "flate2",
  "hex",
  "http",
  "http-body",
@@ -1076,6 +1077,7 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -1145,6 +1147,7 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "base64 0.23.1",
+ "door-record",
  "http-body-util",
  "rusqlite",
  "serde",

@@ -34,6 +34,8 @@ pub struct FixtureSummary {
     pub objects: u64,
     pub requests: u64,
     pub connections: u64,
+    /// Pieces of recordings.
+    pub pieces: u64,
 }
 
 /// Writes the fixture database for the week ending [`FIXTURE_END_TS`], replacing any file at `path`.
@@ -60,6 +62,7 @@ pub fn write_database_ending(path: &Path, end_ts: i64) -> Result<FixtureSummary,
         summary.objects += 1;
         summary.requests += r.requests;
         summary.connections += r.connections;
+        summary.pieces += r.pieces;
     }
     Ok(summary)
 }
@@ -453,6 +456,62 @@ const FIREFOX_H2: &str = "1:65536;2:0;4:131072;5:16384|12517377|0";
 const LINUX_SYN: (u8, u16, &str) = (64, 64240, "mss,sok,ts,nop,ws");
 const APPLE_SYN: (u8, u16, &str) = (64, 65535, "mss,nop,ws,nop,nop,ts,sok,eol,eol");
 const WINDOWS_SYN: (u8, u16, &str) = (128, 64240, "mss,nop,ws,nop,nop,sok");
+
+/// What a client with this JA4 puts in its TLS hello, as far as the analysis reads it: a
+/// browser engine's hello has the shape only that engine sends ([`crate::shape`]).
+fn hello_of(ja4: &str, host: &str) -> Hello {
+    let run = |n: u16, first: u16| -> Vec<u16> { (0..n).map(|i| first + i).collect() };
+    let with_grease = |mut list: Vec<u16>, grease: u16| {
+        list.insert(0, grease);
+        list
+    };
+    let (ciphers, extensions, cert_compression, grease) = match ja4 {
+        CHROME_JA4 => (
+            with_grease(run(15, 0x1301), 0x4a4a),
+            vec![
+                0x1a1a, 0, 5, 10, 11, 13, 16, 18, 23, 27, 35, 43, 45, 51, 17613, 65037, 65281,
+            ],
+            vec![2],
+            true,
+        ),
+        SAFARI_JA4 => (
+            with_grease(run(20, 0x1301), 0x2a2a),
+            vec![0x3a3a, 0, 5, 10, 11, 13, 16, 18, 23, 27, 43, 45, 51, 65281],
+            vec![1],
+            true,
+        ),
+        FIREFOX_JA4 => (
+            run(17, 0x1301),
+            vec![0, 5, 10, 11, 13, 16, 21, 23, 28, 34, 35, 43, 45, 51, 65281],
+            Vec::new(),
+            false,
+        ),
+        other => (
+            run(
+                other.get(4..6).and_then(|n| n.parse().ok()).unwrap_or(12),
+                0xc02b,
+            ),
+            vec![0, 5, 10, 11, 13, 16, 23, 43, 45, 51, 65281],
+            Vec::new(),
+            false,
+        ),
+    };
+    Hello {
+        sni: Some(host.into()),
+        ja4: ja4.into(),
+        ja3_hash: format!("{:032x}", u128::from(hash(ja4))),
+        grease,
+        ciphers,
+        extensions,
+        cert_compression,
+        alpn: if ja4.contains("h2_") {
+            vec!["h2".into(), "http/1.1".into()]
+        } else {
+            vec!["http/1.1".into()]
+        },
+        ..Hello::default()
+    }
+}
 
 const BROWSERS: &[Client] = &[
     Client {
@@ -859,6 +918,10 @@ struct Gen {
     out: Vec<Record>,
     /// When the crawler lists had been fetched.
     checked_from: i64,
+    /// Requests come through a proxy: the round trip is short and the handshake long.
+    proxied: bool,
+    /// The next request posts this piece of a recording.
+    piece: Option<String>,
 }
 
 impl Gen {
@@ -973,7 +1036,22 @@ impl Gen {
             resp_headers.push(("content-type".to_string(), value));
         }
         let ttfb = 200 + self.rng.below(3_000);
-        let rtt = 8_000 + (hash(ip) % 180_000) as u32;
+        let rtt = if self.proxied {
+            900 + (hash(ip) % 3_000) as u32
+        } else {
+            8_000 + (hash(ip) % 180_000) as u32
+        };
+        let handshake_us = if self.proxied {
+            u64::from(rtt) + 240_000 + hash(ip) % 400_000
+        } else {
+            u64::from(rtt) * 2
+        };
+        let piece = self.piece.take();
+        let handler = match (&piece, path) {
+            (Some(_), _) => ("hand", Some("piece")),
+            (None, "/-/hand.js") => ("hand", Some("script")),
+            _ => ("static", None),
+        };
         let id = self.id(ts);
         self.out.push(Record {
             v: SCHEMA_VERSION,
@@ -1018,21 +1096,15 @@ impl Gen {
                     .into(),
                 ),
                 sni: Some(site.host.into()),
-                handshake_us: u64::from(rtt) * 2,
-                hello: Some(Hello {
-                    sni: Some(site.host.into()),
-                    ja4: client.ja4.into(),
-                    ja3_hash: format!("{:032x}", u128::from(hash(client.ja4))),
-                    grease: client.brands.is_some(),
-                    ..Hello::default()
-                }),
+                handshake_us,
+                hello: Some(hello_of(client.ja4, site.host)),
             }),
             h2: client.h2.map(|fp| H2 {
                 fingerprint: fp.into(),
                 ..H2::default()
             }),
             req: Some(Req {
-                method: "GET".into(),
+                method: if piece.is_some() { "POST" } else { "GET" }.into(),
                 scheme: "https".into(),
                 authority: site.host.into(),
                 path: path.into(),
@@ -1044,7 +1116,7 @@ impl Gen {
                 }
                 .into(),
                 headers,
-                body_bytes: 0,
+                body_bytes: piece.as_ref().map_or(0, |p| p.len() as u64),
             }),
             resp: Some(Resp {
                 status,
@@ -1056,8 +1128,8 @@ impl Gen {
             }),
             route: Some(Route {
                 site: site.name.into(),
-                handler: "static".into(),
-                detail: None,
+                handler: handler.0.into(),
+                detail: handler.1.map(str::to_string),
             }),
             tcp: Some(TcpStats {
                 rtt_us: rtt,
@@ -1069,6 +1141,87 @@ impl Gen {
                 ..TcpStats::default()
             }),
             end: None,
+            hand: piece,
+        });
+    }
+
+    /// Posts the pieces of one page view's recording, each `(ms after the page, piece)`, and
+    /// returns the connection's next request number.
+    #[allow(clippy::too_many_arguments)]
+    fn post_recording(
+        &mut self,
+        page_ts: i64,
+        client: &Client,
+        ip: &str,
+        site: &Site,
+        page_url: &str,
+        conn_id: &str,
+        mut seq: u32,
+        pieces: Vec<(i64, String)>,
+    ) -> u32 {
+        for (after_ms, piece) in pieces {
+            seq += 1;
+            self.piece = Some(piece);
+            self.request(
+                page_ts + after_ms * 1000,
+                client,
+                ip,
+                site,
+                "/-/hand",
+                None,
+                204,
+                None,
+                Some("empty"),
+                Some(page_url),
+                conn_id,
+                seq,
+            );
+        }
+        seq
+    }
+
+    /// The end of a connection that carried requests.
+    fn close(&mut self, accepted_ts: i64, ip: &str, conn_id: &str, requests: u32, open_us: u64) {
+        let id = self.id(accepted_ts + open_us as i64);
+        let node = if hash(ip).is_multiple_of(3) {
+            "fra"
+        } else {
+            "ash"
+        };
+        self.out.push(Record {
+            v: SCHEMA_VERSION,
+            kind: Kind::Connection,
+            id,
+            node: node.into(),
+            ts: accepted_ts,
+            conn: Conn {
+                id: conn_id.into(),
+                net: net(ip),
+                port: 40_000 + self.rng.below(25_000) as u16,
+                local_ip: "198.51.100.10".into(),
+                local_port: 443,
+                accepted_ts,
+                seq: 0,
+            },
+            visitor: Some(visitor(accepted_ts, "", ip, "")),
+            origin: origin_of(ip),
+            crawler: None,
+            syn: None,
+            tls: None,
+            h2: None,
+            req: None,
+            resp: None,
+            route: None,
+            tcp: None,
+            end: Some(ConnEnd {
+                outcome: "closed".into(),
+                duration_us: open_us,
+                bytes_in: u64::from(requests) * 420,
+                requests,
+                error: None,
+                first_bytes: None,
+            }),
+            hand: None,
         });
     }
 
@@ -1116,11 +1269,222 @@ impl Gen {
                 outcome: outcome.into(),
                 duration_us: self.rng.below(5_000_000),
                 bytes_in: first_bytes.map_or(0, |b| b.len() as u64 / 2),
+                requests: 0,
                 error: (outcome == "handshake_failed").then(|| "no shared cipher".to_string()),
                 first_bytes: first_bytes.map(str::to_string),
             }),
+            hand: None,
         });
     }
+}
+
+/// What a page view's recorder reports in the fixture.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Recorded {
+    /// A pointer or a finger moved, the page was scrolled by it.
+    Hand,
+    /// The page was open and nothing happened.
+    Still,
+    /// The page scrolled with no input: a script did it.
+    Scrolled,
+    /// The browser said software was driving it, and the pointer went in a straight line.
+    Automated,
+}
+
+/// The events of a piece, written the way the recorder writes them: each time and position as
+/// the change since the one before, in tenths.
+struct Events {
+    text: String,
+    at: i64,
+    last: i64,
+    x: i64,
+    y: i64,
+    px: i64,
+    py: i64,
+    scroll: i64,
+    last_scroll: i64,
+}
+
+impl Events {
+    fn new(at: i64, x: i64, y: i64) -> Events {
+        Events {
+            text: String::new(),
+            at,
+            last: 0,
+            x,
+            y,
+            px: 0,
+            py: 0,
+            scroll: 0,
+            last_scroll: 0,
+        }
+    }
+
+    fn push(&mut self, letter: char, rest: &str) {
+        if !self.text.is_empty() {
+            self.text.push(';');
+        }
+        self.text
+            .push_str(&format!("{letter}{}{rest}", self.at - self.last));
+        self.last = self.at;
+    }
+
+    fn point(&mut self, letter: char, more: &str) {
+        let rest = format!(",{},{}{more}", self.x - self.px, self.y - self.py);
+        (self.px, self.py) = (self.x, self.y);
+        self.push(letter, &rest);
+    }
+
+    fn scrolled(&mut self, by: i64) {
+        self.scroll = (self.scroll + by).max(0);
+        let rest = format!(",0,{}", self.scroll - self.last_scroll);
+        self.last_scroll = self.scroll;
+        self.push('S', &rest);
+    }
+}
+
+/// The pieces a page view's recorder posts, each with the milliseconds after the page request
+/// at which it arrives. `stay_ms` is how long the page stays open.
+fn recording(
+    rng: &mut Rng,
+    path: &str,
+    what: Recorded,
+    mobile: bool,
+    stay_ms: i64,
+) -> Vec<(i64, String)> {
+    let view = format!("{:x}", rng.next() >> 16);
+    let (width, height) = if mobile {
+        (3_900, 8_440)
+    } else {
+        (14_400, 9_000)
+    };
+    let document = height * (2 + rng.below(8) as i64);
+    let automated = i64::from(what == Recorded::Automated);
+    let head = |number: u32, sent_ms: i64, base: i64| {
+        format!(
+            r#"{{"v":1,"p":"{view}","n":{number},"u":"{path}","t":{sent_ms},"b":{base},"dh":{document}"#
+        )
+    };
+    let mut pieces = vec![(
+        350,
+        format!(
+            r#"{},"w":{width},"h":{height},"sx":0,"sy":0,"wd":{automated},"vs":1,"fr":0}}"#,
+            head(0, 350, 0)
+        ),
+    )];
+    let mut e = Events::new(
+        8_000 + rng.range(0, 30_000),
+        rng.range(width / 5, width * 4 / 5),
+        rng.range(height / 5, height * 4 / 5),
+    );
+    match what {
+        Recorded::Still => {}
+        Recorded::Scrolled => {
+            for _ in 0..(3 + rng.below(5)) {
+                e.at += 10_000 + rng.range(0, 5_000);
+                e.scrolled(height);
+            }
+        }
+        Recorded::Automated => {
+            // Straight to a link at an even pace, then a click.
+            let (to_x, to_y) = (rng.range(1_000, width - 1_000), rng.range(1_000, height));
+            let (from_x, from_y) = (e.x, e.y);
+            for step in 0..=20 {
+                e.at += 160;
+                e.x = from_x + (to_x - from_x) * step / 20;
+                e.y = from_y + (to_y - from_y) * step / 20;
+                e.point('M', "");
+            }
+            e.at += 500;
+            e.point('D', ",0");
+            e.at += 300;
+            e.point('U', ",0");
+        }
+        Recorded::Hand if mobile => {
+            for _ in 0..(2 + rng.below(4)) {
+                e.at += 6_000 + rng.range(0, 40_000);
+                e.x = rng.range(width / 4, width * 3 / 4);
+                e.y = rng.range(height / 2, height * 4 / 5);
+                e.point('T', ",1");
+                let mut speed = 300 + rng.range(0, 500);
+                for _ in 0..(8 + rng.below(14)) {
+                    e.at += 160 + rng.range(0, 20);
+                    e.x += rng.range(-12, 13);
+                    e.y -= speed;
+                    speed = speed * 9 / 10 + rng.range(0, 30);
+                    e.point('V', "");
+                    e.at += 10;
+                    e.scrolled(speed);
+                }
+                e.at += 300;
+                e.push('E', ",0");
+                // The page glides on after the finger lifts.
+                for _ in 0..(4 + rng.below(6)) {
+                    e.at += 160;
+                    speed = speed * 7 / 10;
+                    e.scrolled(speed.max(5));
+                }
+            }
+        }
+        Recorded::Hand => {
+            for _ in 0..(2 + rng.below(4)) {
+                // The pointer sweeps to somewhere else, quick in the middle and slow at the
+                // ends, never quite straight.
+                e.at += 4_000 + rng.range(0, 30_000);
+                let (from_x, from_y) = (e.x, e.y);
+                let to_x = rng.range(600, width - 600);
+                let to_y = rng.range(600, height - 600);
+                let bend = rng.range(-1_500, 1_500);
+                let samples = 24 + rng.below(50) as i64;
+                for step in 1..=samples {
+                    let t = step as f64 / samples as f64;
+                    let eased = t * t * (3.0 - 2.0 * t);
+                    let arc = (4.0 * t * (1.0 - t) * bend as f64) as i64;
+                    e.at += 60 + rng.range(0, 60);
+                    e.x = from_x
+                        + ((to_x - from_x) as f64 * eased) as i64
+                        + arc / 3
+                        + rng.range(-6, 7);
+                    e.y = from_y + ((to_y - from_y) as f64 * eased) as i64 + arc + rng.range(-6, 7);
+                    e.point(if step % 3 == 0 { 'm' } else { 'M' }, "");
+                }
+                if rng.chance(30) {
+                    e.at += 900 + rng.range(0, 3_000);
+                    e.point('D', ",0");
+                    e.at += 700 + rng.range(0, 600);
+                    e.point('U', ",0");
+                }
+                // Then the wheel turns, in a few bursts.
+                for _ in 0..(3 + rng.below(12)) {
+                    e.at += 300 + rng.range(0, 1_500);
+                    let turn = if rng.chance(12) { -1_000 } else { 1_000 };
+                    e.push('W', &format!(",0,{turn},0"));
+                    for glide in [600, 300, 100] {
+                        e.at += 160;
+                        e.scrolled(glide * turn / 1_000);
+                    }
+                }
+            }
+        }
+    }
+    let events_end_ms = e.at / 10 + 400;
+    let stay_ms = stay_ms.max(events_end_ms + 500);
+    if !e.text.is_empty() {
+        pieces.push((
+            events_end_ms,
+            format!(r#"{},"e":"{}"}}"#, head(1, events_end_ms, 0), e.text),
+        ));
+    }
+    let number = pieces.len() as u32;
+    pieces.push((
+        stay_ms,
+        format!(
+            r#"{},"e":"H{}","end":1}}"#,
+            head(number, stay_ms, e.last),
+            stay_ms * 10 - e.last
+        ),
+    ));
+    pieces
 }
 
 /// The fixture records for the seven days before `end_ts`, in no particular order.
@@ -1131,6 +1495,8 @@ pub fn records(end_ts: i64) -> Vec<Record> {
         seq: 0,
         out: Vec::new(),
         checked_from: start + 5 * 3_600 * 1_000_000,
+        proxied: false,
+        piece: None,
     };
     let human_nets: &[&str] = &[
         "73.15.",
@@ -1190,8 +1556,10 @@ pub fn records(end_ts: i64) -> Vec<Record> {
                 None
             };
             let returns = if g.rng.chance(15) { 2 } else { 1 };
+            let mobile = client.ua.contains("Mobile");
             for visit in 0..returns {
                 let conn_id = g.id(ts);
+                let opened = ts;
                 let pages = 1 + g.rng.below(4);
                 let mut path = *g.rng.pick(site.pages);
                 let mut prev: Option<String> = if visit == 0 && !referer.is_empty() {
@@ -1251,12 +1619,208 @@ pub fn records(end_ts: i64) -> Vec<Record> {
                             seq,
                         );
                     }
+                    let stay = g.rng.range(10, 240);
+                    // The page's recorder comes with the page's other files, then reports. A
+                    // regular always moves something; most others do.
+                    if regular.is_some() || n_assets > 0 {
+                        if !cached {
+                            seq += 1;
+                            g.request(
+                                ts + 90_000,
+                                client,
+                                &ip,
+                                site,
+                                "/-/hand.js",
+                                None,
+                                200,
+                                Some("text/javascript"),
+                                Some("script"),
+                                Some(&page_url),
+                                &conn_id,
+                                seq,
+                            );
+                        }
+                        let what = match g.rng.below(100) {
+                            _ if regular.is_some() => Recorded::Hand,
+                            0..=79 => Recorded::Hand,
+                            80..=94 => Recorded::Still,
+                            _ => Recorded::Scrolled,
+                        };
+                        let pieces = recording(&mut g.rng, path, what, mobile, stay * 1000 - 200);
+                        seq = g.post_recording(
+                            ts, client, &ip, site, &page_url, &conn_id, seq, pieces,
+                        );
+                    }
                     prev = Some(page_url);
-                    ts += g.rng.range(10, 240) * 1_000_000;
+                    ts += stay * 1_000_000;
                     path = *g.rng.pick(site.pages);
                 }
+                let lingered = g.rng.below(90_000_000);
+                g.close(
+                    opened - 50_000,
+                    &ip,
+                    &conn_id,
+                    seq,
+                    (ts - opened) as u64 + lingered,
+                );
                 ts += g.rng.range(45, 300) * MIN_US;
             }
+        }
+
+        // Programs that say they are a browser and connect like what they are: one page, no
+        // files, from a datacenter.
+        let datacenters: &[&str] = &["5.9.", "185.191.", "47.82.", "165.227."];
+        for _ in 0..(10 + g.rng.below(8)) {
+            let dressed = Client {
+                ua: g.rng.pick(BROWSERS).ua,
+                ..agent("", g.rng.pick(&[GO_JA4, GO_JA4, PY_JA4, CURL_JA4]))
+            };
+            let net = *g.rng.pick(datacenters);
+            let ip = ip_in(&mut g.rng, net);
+            let site = g.rng.pick(SITES);
+            let ts = day_start + g.rng.range(0, DAY_US / 1_000_000) * 1_000_000;
+            let conn_id = g.id(ts);
+            for page in 0..(1 + g.rng.below(3)) {
+                let path = *g.rng.pick(site.pages);
+                g.request(
+                    ts + i64::from(page as u32) * 700_000,
+                    &dressed,
+                    &ip,
+                    site,
+                    path,
+                    None,
+                    200,
+                    Some("text/html"),
+                    None,
+                    None,
+                    &conn_id,
+                    page as u32 + 1,
+                );
+            }
+        }
+        // Chrome saying it is Safari on an iPhone: a real browser engine, the wrong one.
+        let iphone = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1";
+        let chrome = &BROWSERS[0];
+        for _ in 0..(2 + g.rng.below(3)) {
+            let wrong_engine = Client {
+                ua: iphone,
+                platform: None,
+                mobile: None,
+                brands: chrome.brands,
+                ja4: CHROME_JA4,
+                h2: Some(CHROME_H2),
+                syn: LINUX_SYN,
+            };
+            let net = *g.rng.pick(datacenters);
+            let ip = ip_in(&mut g.rng, net);
+            let site = g.rng.pick(SITES);
+            let ts = day_start + g.rng.range(0, DAY_US / 1_000_000) * 1_000_000;
+            let conn_id = g.id(ts);
+            let path = *g.rng.pick(site.pages);
+            g.request(
+                ts,
+                &wrong_engine,
+                &ip,
+                site,
+                path,
+                None,
+                200,
+                Some("text/html"),
+                Some("document"),
+                None,
+                &conn_id,
+                1,
+            );
+            let (asset, ct) = ASSETS[0];
+            g.request(
+                ts + 60_000,
+                &wrong_engine,
+                &ip,
+                site,
+                asset,
+                None,
+                200,
+                Some(ct),
+                Some("style"),
+                None,
+                &conn_id,
+                2,
+            );
+        }
+        // Real browsers that reach the site through a proxy and move nothing, or that say
+        // software is driving them.
+        for n in 0..(6 + g.rng.below(4)) {
+            let net = *g.rng.pick(datacenters);
+            let ip = ip_in(&mut g.rng, net);
+            let site = g.rng.pick(SITES);
+            let ts = day_start + g.rng.range(0, DAY_US / 1_000_000) * 1_000_000;
+            let conn_id = g.id(ts);
+            let path = *g.rng.pick(site.pages);
+            let page_url = format!("https://{}{}", site.host, path);
+            let what = match n {
+                0 | 1 => Recorded::Automated,
+                2 => Recorded::Scrolled,
+                _ => Recorded::Still,
+            };
+            g.proxied = what != Recorded::Automated;
+            g.request(
+                ts,
+                chrome,
+                &ip,
+                site,
+                path,
+                None,
+                200,
+                Some("text/html"),
+                Some("document"),
+                None,
+                &conn_id,
+                1,
+            );
+            let mut seq = 1;
+            for (a, (asset, ct)) in ASSETS.iter().take(3).enumerate() {
+                seq += 1;
+                g.request(
+                    ts + 80_000 + a as i64 * 15_000,
+                    chrome,
+                    &ip,
+                    site,
+                    asset,
+                    None,
+                    200,
+                    Some(ct),
+                    Some("script"),
+                    Some(&page_url),
+                    &conn_id,
+                    seq,
+                );
+            }
+            seq += 1;
+            g.request(
+                ts + 130_000,
+                chrome,
+                &ip,
+                site,
+                "/-/hand.js",
+                None,
+                200,
+                Some("text/javascript"),
+                Some("script"),
+                Some(&page_url),
+                &conn_id,
+                seq,
+            );
+            let stay = g.rng.range(2, 20) * 1000;
+            let pieces = recording(&mut g.rng, path, what, false, stay);
+            seq = g.post_recording(ts, chrome, &ip, site, &page_url, &conn_id, seq, pieces);
+            g.proxied = false;
+            g.close(
+                ts - 50_000,
+                &ip,
+                &conn_id,
+                seq,
+                stay as u64 * 1000 + 400_000,
+            );
         }
 
         // Crawlers walk pages and the files crawlers ask for, no assets.
@@ -1456,9 +2020,12 @@ mod tests {
             "ai_search",
             "ai_train",
             "ai_user",
+            "automated",
             "bot",
+            "browser",
             "human",
             "monitor",
+            "pretender",
             "preview",
             "probe",
             "tool",

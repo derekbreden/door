@@ -1,5 +1,11 @@
 //! Who is asking: people, crawlers, AI fetches, link previews, monitors, tools and probes.
 //!
+//! A user agent can only say that a visitor is a browser ([`BROWSER`]). Whether a person was
+//! using it is decided from what its visit did: a visit becomes [`HUMAN`] when a page of it
+//! recorded a hand, [`AUTOMATED`] when its browser said software was driving it, and
+//! [`PRETENDER`] when it connected like no browser at all. Those three are never the answer
+//! of a function here; the visit decides them.
+//!
 //! The table is matched case-insensitively against the user agent, first match wins, so more
 //! specific entries sit above the ones they would otherwise be mistaken for (TelegramBot says
 //! "like TwitterBot"; Claude-SearchBot must not land on a generic rule).
@@ -9,7 +15,7 @@ use crate::ua;
 /// The class and, for a named agent, its canonical name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentClass {
-    /// `human | bot | ai_train | ai_search | ai_user | preview | monitor | tool | probe | unknown`
+    /// `browser | bot | ai_train | ai_search | ai_user | preview | monitor | tool | probe | unknown`
     pub class: &'static str,
     /// GPTBot, Googlebot, Slackbot, curl, ... ; `None` for browsers.
     pub name: Option<String>,
@@ -24,7 +30,14 @@ impl AgentClass {
     }
 }
 
+/// A browser whose visit recorded a hand: a person.
 pub const HUMAN: &str = "human";
+/// Says it is a browser, and nothing yet says otherwise: no hand has been recorded.
+pub const BROWSER: &str = "browser";
+/// A browser that says software is driving it, or whose pointer events a script made.
+pub const AUTOMATED: &str = "automated";
+/// Says it is a browser and connects like something else.
+pub const PRETENDER: &str = "pretender";
 pub const BOT: &str = "bot";
 pub const AI_TRAIN: &str = "ai_train";
 pub const AI_SEARCH: &str = "ai_search";
@@ -393,7 +406,7 @@ pub fn classify_user_agent(user_agent: &str) -> AgentClass {
     let info = ua::parse_user_agent(trimmed, None, None);
     if info.browser.is_some() && looks_like_browser(&lower) {
         return AgentClass {
-            class: HUMAN,
+            class: BROWSER,
             name: None,
         };
     }
@@ -731,25 +744,25 @@ mod tests {
     }
 
     #[test]
-    fn people_and_unknowns() {
+    fn browsers_and_unknowns() {
         check(
             "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-            HUMAN,
+            BROWSER,
             None,
         );
         check(
             "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1",
-            HUMAN,
+            BROWSER,
             None,
         );
         check(
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0",
-            HUMAN,
+            BROWSER,
             None,
         );
         check(
             "Mozilla/5.0 (Linux; Android 10; CUBOT X30) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36",
-            HUMAN,
+            BROWSER,
             None,
         );
         check("", UNKNOWN, None);
@@ -790,7 +803,7 @@ mod tests {
         );
         assert_eq!(
             classify_agent(Some(chrome), "GET", "/blog/environment/").class,
-            HUMAN
+            BROWSER
         );
     }
 }

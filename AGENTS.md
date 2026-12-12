@@ -8,19 +8,19 @@ visitors connect to directly; nothing else sits in front of it.
 
 | Crate | What it holds |
 | --- | --- |
-| `door-record` | The record written for every connection and request, and the cut that keeps a full address out of it. The shared vocabulary. |
+| `door-record` | The record written for every connection and request, the cut that keeps a full address out of it, and the format of what a page's recorder posts. The shared vocabulary. |
 | `door-address` | What needs a client's full address while its connection is open: the daily visitor stand-in and crawler address lists. |
 | `door-wire` | Parsers for what arrives on the wire: TLS ClientHello (with JA3 and JA4), the first TCP packet, the HTTP/2 preface. No I/O. |
 | `door-net` | Accepting connections: reading the first TCP packet and kernel counters on Linux, reading the ClientHello before TLS starts. |
 | `door-sites` | Serving a static site from a directory the way GitHub Pages does, and keeping that directory in step with a GitHub repository. |
 | `door-store` | The object store (Cloudflare R2, a local directory, or memory). |
 | `door-spool` | Writing records to disk and shipping them to the object store in batches. |
-| `door-analysis` | Building the SQLite analysis database from record files: classification, location, visits. |
+| `door-analysis` | Building the SQLite analysis database from record files: classification, location, visits, and deciding from a connection's shape and a page's recording who is a person. |
 | `door-ui` | The private analysis site: pages and JSON over the analysis database. |
 | `door-auth` | Passkey sign-in and sessions for the analysis site. |
 | `door-acme` | Certificates: storage, selection by server name, issuing and renewing with ACME. |
 | `door-update` | A machine replacing its own binary with the latest release. |
-| `door` | The binary: configuration, wiring, the HTTP server loop. |
+| `door` | The binary: configuration, wiring, the HTTP server loop, the recorder script every hosted page loads. |
 
 `crates/door-analysis/schema.sql` is the contract between `door-analysis` (writes) and `door-ui`
 (reads). Add columns freely; never rename or repurpose one.
@@ -51,6 +51,18 @@ or a table in memory. `README.md` says what is kept instead and why.
 - Anything new that would write or remember an address (a log line, a column, a header copied
   into a record, an error message, a rate limit, a cache key) uses
   `door_record::net_of(address)` instead, or nothing.
+
+## The page recorder
+
+The page reports what happened and the server decides what it means.
+
+- `crates/door/src/hand.js` sends raw pointer, touch, wheel and scroll events. It never sums,
+  scores or decides anything, never reads what is typed, and stores nothing in the browser.
+- What counts as a hand is `door_analysis::hand::clears_bar`. A change to it, or to
+  `door_analysis::shape`, needs `DB_VERSION` raised in `crates/door-analysis/src/ingest.rs`, so
+  that every past recording is judged by the new rule.
+- A change to what the script sends is also a change to `door_record::hand`, which describes
+  the format, and to the wording of `crates/door/src/privacy.rs`, which tells visitors.
 
 ## Code
 

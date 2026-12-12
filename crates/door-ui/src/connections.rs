@@ -139,7 +139,7 @@ pub fn page(
     let os = rows(
         conn,
         &format!(
-            "SELECT os, os_guess, {CONN}, SUM(agent_class = 'human') > 0 FROM requests \
+            "SELECT os, os_guess, {CONN}, SUM(agent_class IN ('human', 'browser')) > 0 FROM requests \
              WHERE {scope} AND os_guess IS NOT NULL GROUP BY 1, 2 ORDER BY 3 DESC LIMIT 30"
         ),
         p,
@@ -207,7 +207,7 @@ pub fn page(
         for (k, who, class, c) in rows(
             conn,
             &format!(
-                "SELECT {col}, CASE WHEN agent_class = 'human' THEN COALESCE(browser, 'unknown browser') \
+                "SELECT {col}, CASE WHEN agent_class IN ('human', 'browser') THEN COALESCE(browser, 'unknown browser') \
                  ELSE COALESCE(agent_name, browser, agent_class, 'unknown') END, agent_class, {CONN} FROM requests \
                  WHERE {scope} AND {col} IS NOT NULL AND (?3 IS NULL OR {col} = ?3) GROUP BY 1, 2, 3"
             ),
@@ -261,8 +261,8 @@ pub fn page(
                     .title(k)
                     .extra(format!(
                         "{}{}{more}",
-                        if class.as_deref() == Some("human") {
-                            "<span class=\"tag\"><i class=\"b-people\"></i>Mostly people</span> "
+                        if matches!(class.as_deref(), Some("human" | "browser")) {
+                            "<span class=\"tag\"><i class=\"b-people\"></i>Mostly real browsers</span> "
                         } else {
                             ""
                         },

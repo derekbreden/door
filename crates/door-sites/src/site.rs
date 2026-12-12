@@ -23,6 +23,8 @@ const COMPRESS_MIN: u64 = 1024;
 /// Above this size Brotli drops from its slowest, smallest setting to one that is much faster.
 const BROTLI_MAX_QUALITY_LIMIT: u64 = 4 << 20;
 const CHUNK: usize = 64 * 1024;
+/// HTML documents larger than this are served without [`StaticOptions::html_insert`].
+const INSERT_MAX: u64 = 16 << 20;
 /// Guards against symlinked directory loops.
 const MAX_DEPTH: usize = 48;
 
@@ -57,8 +59,11 @@ struct FileEntry {
     etag: HeaderValue,
     content_type: HeaderValue,
     html: bool,
-    /// Hex SHA-256 of the content; names the compressed copies in the cache.
+    /// Hex SHA-256 of the content as served; names the copies in the cache.
     hash: String,
+    /// The file served is a copy in the cache: the document with the configured markup
+    /// written into it.
+    rewritten: bool,
     br: Option<Variant>,
     gzip: Option<Variant>,
 }
@@ -134,6 +139,11 @@ impl StaticSite {
             root: &canonical,
             cache_dir,
             files: &mut files,
+            html_insert: options
+                .html_insert
+                .as_deref()
+                .filter(|markup| !markup.is_empty())
+                .map(str::as_bytes),
         };
         walker.walk(&canonical, "", 0)?;
         Ok(StaticSite {
@@ -151,11 +161,11 @@ impl StaticSite {
         &self.root
     }
 
-    /// Content hashes of the files that have compressed copies; names their cache files.
+    /// Content hashes of the files that have copies in the cache; names their cache files.
     pub(crate) fn cached_hashes(&self) -> impl Iterator<Item = &str> {
         self.files
             .values()
-            .filter(|f| f.br.is_some() || f.gzip.is_some())
+            .filter(|f| f.rewritten || f.br.is_some() || f.gzip.is_some())
             .map(|f| f.hash.as_str())
     }
 
@@ -590,6 +600,8 @@ struct Walker<'a> {
     root: &'a Path,
     cache_dir: &'a Path,
     files: &'a mut HashMap<String, Arc<FileEntry>>,
+    /// See [`StaticOptions::html_insert`].
+    html_insert: Option<&'a [u8]>,
 }
 
 impl Walker<'_> {
@@ -646,11 +658,23 @@ impl Walker<'_> {
         name: &str,
         meta: &fs::Metadata,
     ) -> Result<FileEntry, SitesError> {
-        let len = meta.len();
         let modified_time = meta.modified().unwrap_or(UNIX_EPOCH);
         let modified = unix_secs(modified_time);
         let (content_type, compressible) = mime::for_name(name);
-        let hash = hash_file(path).map_err(|e| SitesError::io(path, e))?;
+        let html =
+            content_type.starts_with("text/html") || content_type.starts_with("application/xhtml");
+        let rewritten = match self.html_insert {
+            Some(markup) if html && meta.len() <= INSERT_MAX => self.rewrite(path, markup)?,
+            _ => None,
+        };
+        let (served, len, hash, rewritten) = match rewritten {
+            Some((copy, len, hash)) => (copy, len, hash, true),
+            None => {
+                let hash = hash_file(path).map_err(|e| SitesError::io(path, e))?;
+                (path.to_path_buf(), meta.len(), hash, false)
+            }
+        };
+        let path = served.as_path();
         let (br, gzip) = if compressible && len > COMPRESS_MIN {
             (
                 self.variant(path, &hash, len, Coding::Br)?,
@@ -669,12 +693,47 @@ impl Walker<'_> {
             )),
             etag: header_value(&format!("\"{tag}\"")),
             content_type: HeaderValue::from_static(content_type),
-            html: content_type.starts_with("text/html")
-                || content_type.starts_with("application/xhtml"),
+            html,
             br,
             gzip,
             hash,
+            rewritten,
         })
+    }
+
+    /// Writes a copy of the document at `path` with `markup` in it to the cache, named by the
+    /// hash of the copy, and returns the copy's path, length and hash. `None` when the
+    /// document has no closing tag to put the markup before.
+    fn rewrite(
+        &self,
+        path: &Path,
+        markup: &[u8],
+    ) -> Result<Option<(PathBuf, u64, String)>, SitesError> {
+        let original = fs::read(path).map_err(|e| SitesError::io(path, e))?;
+        let Some(at) = insert_point(&original) else {
+            return Ok(None);
+        };
+        let (before, after) = original.split_at(at);
+        let mut document = Vec::with_capacity(original.len() + markup.len());
+        document.extend_from_slice(before);
+        document.extend_from_slice(markup);
+        document.extend_from_slice(after);
+        let hash = hex::encode(Sha256::digest(&document));
+        let copy = self.cache_dir.join(format!("{hash}.html"));
+        let present = fs::metadata(&copy)
+            .ok()
+            .is_some_and(|m| m.is_file() && m.len() == document.len() as u64);
+        if !present {
+            let tmp = self
+                .cache_dir
+                .join(format!("{hash}.html.tmp{}", std::process::id()));
+            let written = fs::write(&tmp, &document).and_then(|()| fs::rename(&tmp, &copy));
+            if let Err(e) = written {
+                let _ = fs::remove_file(&tmp);
+                return Err(SitesError::io(&copy, e));
+            }
+        }
+        Ok(Some((copy, document.len() as u64, hash)))
     }
 
     /// Returns the cached compressed copy, writing it first when it is missing. Copies are named
@@ -718,6 +777,17 @@ impl Walker<'_> {
             etag: header_value(&format!("\"{tag}-{ext}\"")),
         }))
     }
+}
+
+/// Where markup goes in an HTML document: just before its last `</body` (or, without one, its
+/// last `</html`), whatever the case of the tag.
+fn insert_point(document: &[u8]) -> Option<usize> {
+    let last = |tag: &[u8]| {
+        document
+            .windows(tag.len())
+            .rposition(|window| window.eq_ignore_ascii_case(tag))
+    };
+    last(b"</body").or_else(|| last(b"</html"))
 }
 
 #[derive(Clone, Copy)]

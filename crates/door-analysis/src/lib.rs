@@ -15,7 +15,9 @@ mod agent;
 mod derive;
 pub mod fixtures;
 mod geo;
+pub mod hand;
 mod ingest;
+pub mod shape;
 mod ua;
 
 use std::path::{Path, PathBuf};

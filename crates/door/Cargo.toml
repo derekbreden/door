@@ -33,6 +33,7 @@ serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true
 hex.workspace = true
+flate2 = "1"
 ring.workspace = true
 uuid.workspace = true
 tracing.workspace = true

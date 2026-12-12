@@ -56,6 +56,9 @@ pub enum Handler {
 pub struct SiteEntry {
     pub name: String,
     pub handler: Handler,
+    /// The site's pages load the recorder of pointer movement and scrolling, so this server
+    /// answers for the recorder's script and takes what it posts. See [`crate::hand`].
+    pub hand: bool,
 }
 
 pub struct App {
@@ -77,7 +80,7 @@ pub struct App {
 }
 
 impl App {
-    /// Writes the record of a connection that ended without a request.
+    /// Writes the record of a connection's end.
     fn record_connection(&self, ctx: &ConnCtx, outcome: &str, error: Option<String>, first: &[u8]) {
         let visitor = self.keys.visitor(ctx.accepted_ts, "", ctx.peer.ip(), "");
         self.spool
@@ -279,13 +282,16 @@ where
             }
         }
     };
-    if ctx.requests.load(Ordering::Relaxed) == 0 {
-        let (outcome, error) = match &result {
-            Ok(()) => ("closed_before_request", None),
-            Err(error) => ("http_error", Some(error.to_string())),
-        };
-        app.record_connection(&ctx, outcome, error, &[]);
-    }
+    // A connection's end is recorded whether or not it carried a request: how long a browser
+    // kept its connection open is part of what a visit looked like.
+    let carried_requests = ctx.requests.load(Ordering::Relaxed) > 0;
+    let (outcome, error) = match &result {
+        Err(error) => ("http_error", Some(error.to_string())),
+        Ok(()) if !carried_requests => ("closed_before_request", None),
+        Ok(()) if draining => ("drained", None),
+        Ok(()) => ("closed", None),
+    };
+    app.record_connection(&ctx, outcome, error, &[]);
 }
 
 async fn handle(app: Arc<App>, ctx: Arc<ConnCtx>, req: Request<Incoming>) -> Response<RecordBody> {
@@ -298,7 +304,8 @@ async fn handle(app: Arc<App>, ctx: Arc<ConnCtx>, req: Request<Incoming>) -> Res
     let (body, req_body) = CountBody::new(body);
     let req = Request::from_parts(parts, body);
 
-    let (route, mut response) = route(&app, &ctx, &host, req).await;
+    let mut hand = None;
+    let (route, mut response) = route(&app, &ctx, &host, req, &mut hand).await;
     if ctx.scheme == "https" && route.handler != "none" {
         response
             .headers_mut()
@@ -321,6 +328,7 @@ async fn handle(app: Arc<App>, ctx: Arc<ConnCtx>, req: Request<Incoming>) -> Res
         route,
         visitor,
         crawler,
+        hand,
     };
     RecordBody::wrap(response, pending)
 }
@@ -347,11 +355,14 @@ fn path_and_query<B>(req: &Request<B>) -> &str {
     req.uri().path_and_query().map_or("/", |pq| pq.as_str())
 }
 
+/// Answers the request. A piece of a recording the request posted is left in `hand`, for
+/// its record.
 async fn route(
     app: &App,
     ctx: &ConnCtx,
     host: &str,
     req: Request<CountBody<Incoming>>,
+    hand: &mut Option<String>,
 ) -> (Route, Response<Body>) {
     // Certificate authorities check this path over plain HTTP on whatever host they are
     // validating, so it is answered before the host is looked at.
@@ -395,8 +406,18 @@ async fn route(
     match &entry.handler {
         Handler::Static(_) if req.uri().path() == crate::privacy::PATH => (
             named(&entry.name, "privacy", None),
-            crate::privacy::respond(host),
+            crate::privacy::respond(host, entry.hand),
         ),
+        Handler::Static(_) if entry.hand && req.uri().path() == crate::hand::SCRIPT_PATH => (
+            named(&entry.name, "hand", Some("script")),
+            crate::hand::script(&req),
+        ),
+        Handler::Static(_) if entry.hand && req.uri().path() == crate::hand::POST_PATH => {
+            let earlier = ctx.hand_posts.fetch_add(1, Ordering::Relaxed);
+            let (response, piece) = crate::hand::accept(req, earlier).await;
+            *hand = piece;
+            (named(&entry.name, "hand", Some("piece")), response)
+        }
         Handler::Static(site) => {
             let revision = site.revision();
             (

@@ -235,7 +235,7 @@ pub fn layout(conn: &Connection) -> Result<Layout, DbError> {
     Ok(out)
 }
 
-pub const EXAMPLES: [(&str, &str); 8] = [
+pub const EXAMPLES: [(&str, &str); 12] = [
     (
         "Pages people read today",
         "SELECT site, path, COUNT(*) AS reads\nFROM requests\nWHERE agent_class = 'human' AND kind = 'page'\n  AND ts > (unixepoch() - 86400) * 1000000\nGROUP BY site, path\nORDER BY reads DESC\nLIMIT 20",
@@ -266,7 +266,23 @@ pub const EXAMPLES: [(&str, &str); 8] = [
     ),
     (
         "People per day",
-        "-- visitor changes every day, so this counts each day on its own\nSELECT day, COUNT(DISTINCT visitor) AS people\nFROM requests\nWHERE agent_class = 'human'\nGROUP BY day\nORDER BY day DESC\nLIMIT 60",
+        "-- visitor changes every day, so this counts each day on its own\n-- a person is a browser in which a hand was seen; 'browser' is one where none was\nSELECT day,\n  COUNT(DISTINCT CASE WHEN agent_class = 'human' THEN visitor END) AS people,\n  COUNT(DISTINCT CASE WHEN agent_class = 'browser' THEN visitor END) AS browsers_no_hand\nFROM requests\nGROUP BY day\nORDER BY day DESC\nLIMIT 60",
+    ),
+    (
+        "Recordings in which a hand was seen",
+        "SELECT datetime(first_ts / 1000000, 'unixepoch') AS utc, site, path, note,\n  open_ms / 1000 AS seconds_open, depth AS percent_of_page_seen\nFROM hands\nWHERE verdict = 'hand'\nORDER BY first_ts DESC\nLIMIT 50",
+    ),
+    (
+        "What pretends to be a browser",
+        "SELECT why, COUNT(*) AS visits, SUM(requests) AS fetches\nFROM visits\nWHERE agent_class = 'pretender'\nGROUP BY why\nORDER BY visits DESC\nLIMIT 30",
+    ),
+    (
+        "The latest recording, as the page sent it",
+        "SELECT seq AS piece, json_extract(raw, '$.hand') AS sent\nFROM hand_pieces\nWHERE view = (SELECT view FROM hands ORDER BY first_ts DESC LIMIT 1)\nORDER BY seq",
+    ),
+    (
+        "How long connections stay open, by kind of visitor",
+        "SELECT r.agent_class, COUNT(*) AS connections,\n  ROUND(AVG(c.duration_us) / 1e6, 1) AS average_seconds,\n  ROUND(MAX(c.duration_us) / 1e6, 1) AS longest_seconds\nFROM closes c\nJOIN requests r ON r.conn_id = c.conn_id AND r.conn_seq = 1\nGROUP BY 1\nORDER BY 2 DESC",
     ),
 ];
 
