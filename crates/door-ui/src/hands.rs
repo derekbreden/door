@@ -748,7 +748,7 @@ pub fn page(
     let to_items = |list: &[(String, i64)], href: &str| -> Vec<Item> {
         list.iter()
             .map(|(label, count)| {
-                Item::new(label.clone(), *count)
+                Item::new(esc(label), *count)
                     .href(href.to_string())
                     .extra(share(*count, browsers))
             })
@@ -802,7 +802,7 @@ pub fn page(
         let items: Vec<Item> = found
             .iter()
             .map(|(why, count, requests)| {
-                Item::new(capitalized(why), *count)
+                Item::new(esc(&capitalized(why)), *count)
                     .href(format!("/visits?kind={kind}&amp;range={r}{site_q}"))
                     .extra(format!("{} fetches", int(*requests)))
             })
